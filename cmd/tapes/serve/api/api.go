@@ -2,12 +2,14 @@
 package apicmder
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/spf13/cobra"
 	"go.uber.org/zap"
 
 	"github.com/papercomputeco/tapes/api"
+	"github.com/papercomputeco/tapes/pkg/config"
 	"github.com/papercomputeco/tapes/pkg/logger"
 	"github.com/papercomputeco/tapes/pkg/merkle"
 	"github.com/papercomputeco/tapes/pkg/storage"
@@ -33,18 +35,39 @@ func NewAPICmd() *cobra.Command {
 		Use:   "api",
 		Short: apiShortDesc,
 		Long:  apiLongDesc,
+		PreRunE: func(cmd *cobra.Command, _ []string) error {
+			configDir, _ := cmd.Flags().GetString("config-dir")
+			cfger, err := config.NewConfiger(configDir)
+			if err != nil {
+				return fmt.Errorf("loading config: %w", err)
+			}
+
+			cfg, err := cfger.LoadConfig()
+			if err != nil {
+				return fmt.Errorf("loading config: %w", err)
+			}
+
+			if !cmd.Flags().Changed("listen") {
+				cmder.listen = cfg.API.Listen
+			}
+			if !cmd.Flags().Changed("sqlite") {
+				cmder.sqlitePath = cfg.Storage.SQLitePath
+			}
+			return nil
+		},
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			var err error
 			cmder.debug, err = cmd.Flags().GetBool("debug")
 			if err != nil {
-				return fmt.Errorf("could not get debug flag: %v", err)
+				return fmt.Errorf("could not get debug flag: %w", err)
 			}
 
 			return cmder.run()
 		},
 	}
 
-	cmd.Flags().StringVarP(&cmder.listen, "listen", "l", ":8081", "Address for API server to listen on")
+	defaults := config.NewDefaultConfig()
+	cmd.Flags().StringVarP(&cmder.listen, "listen", "l", defaults.API.Listen, "Address for API server to listen on")
 	cmd.Flags().StringVarP(&cmder.sqlitePath, "sqlite", "s", "", "Path to SQLite database (default: in-memory)")
 
 	return cmd
@@ -52,7 +75,7 @@ func NewAPICmd() *cobra.Command {
 
 func (c *apiCommander) run() error {
 	c.logger = logger.NewLogger(c.debug)
-	defer c.logger.Sync()
+	defer func() { _ = c.logger.Sync() }()
 
 	driver, err := c.newStorageDriver()
 	if err != nil {
@@ -84,7 +107,7 @@ func (c *apiCommander) run() error {
 
 func (c *apiCommander) newStorageDriver() (storage.Driver, error) {
 	if c.sqlitePath != "" {
-		driver, err := sqlite.NewSQLiteDriver(c.sqlitePath)
+		driver, err := sqlite.NewDriver(context.Background(), c.sqlitePath)
 		if err != nil {
 			return nil, fmt.Errorf("failed to create SQLite storer: %w", err)
 		}
@@ -93,12 +116,12 @@ func (c *apiCommander) newStorageDriver() (storage.Driver, error) {
 	}
 
 	c.logger.Info("using in-memory storage")
-	return inmemory.NewInMemoryDriver(), nil
+	return inmemory.NewDriver(), nil
 }
 
 func (c *apiCommander) newDagLoader() (merkle.DagLoader, error) {
 	if c.sqlitePath != "" {
-		driver, err := sqlite.NewSQLiteDriver(c.sqlitePath)
+		driver, err := sqlite.NewDriver(context.Background(), c.sqlitePath)
 		if err != nil {
 			return nil, fmt.Errorf("failed to create SQLite storer: %w", err)
 		}
@@ -107,5 +130,5 @@ func (c *apiCommander) newDagLoader() (merkle.DagLoader, error) {
 	}
 
 	c.logger.Info("using in-memory storage")
-	return inmemory.NewInMemoryDriver(), nil
+	return inmemory.NewDriver(), nil
 }

@@ -3,15 +3,18 @@
 package checkoutcmder
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
 	"go.uber.org/zap"
 
+	"github.com/papercomputeco/tapes/pkg/config"
 	"github.com/papercomputeco/tapes/pkg/dotdir"
 	"github.com/papercomputeco/tapes/pkg/llm"
 	"github.com/papercomputeco/tapes/pkg/logger"
@@ -19,9 +22,9 @@ import (
 )
 
 type checkoutCommander struct {
-	hash  string
-	api   string
-	debug bool
+	hash      string
+	apiTarget string
+	debug     bool
 
 	logger *zap.Logger
 }
@@ -67,6 +70,23 @@ func NewCheckoutCmd() *cobra.Command {
 		Short: checkoutShortDesc,
 		Long:  checkoutLongDesc,
 		Args:  cobra.MaximumNArgs(1),
+		PreRunE: func(cmd *cobra.Command, _ []string) error {
+			configDir, _ := cmd.Flags().GetString("config-dir")
+			cfger, err := config.NewConfiger(configDir)
+			if err != nil {
+				return fmt.Errorf("loading config: %w", err)
+			}
+
+			cfg, err := cfger.LoadConfig()
+			if err != nil {
+				return fmt.Errorf("loading config: %w", err)
+			}
+
+			if !cmd.Flags().Changed("api-target") {
+				cmder.apiTarget = cfg.Client.APITarget
+			}
+			return nil
+		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) > 0 {
 				cmder.hash = args[0]
@@ -75,19 +95,15 @@ func NewCheckoutCmd() *cobra.Command {
 			var err error
 			cmder.debug, err = cmd.Flags().GetBool("debug")
 			if err != nil {
-				return fmt.Errorf("could not get debug flag: %v", err)
-			}
-
-			cmder.api, err = cmd.Flags().GetString("api")
-			if err != nil {
-				return fmt.Errorf("could not get api flag: %v", err)
+				return fmt.Errorf("could not get debug flag: %w", err)
 			}
 
 			return cmder.run()
 		},
 	}
 
-	cmd.PersistentFlags().StringVarP(&cmder.api, "api", "a", "http://localhost:8081", "Tapes API server address")
+	defaults := config.NewDefaultConfig()
+	cmd.Flags().StringVarP(&cmder.apiTarget, "api-target", "a", defaults.Client.APITarget, "Tapes API server URL")
 
 	return cmd
 }
@@ -95,7 +111,7 @@ func NewCheckoutCmd() *cobra.Command {
 func (c *checkoutCommander) run() error {
 	dotdirManager := dotdir.NewManager()
 	c.logger = logger.NewLogger(c.debug)
-	defer c.logger.Sync()
+	defer func() { _ = c.logger.Sync() }()
 
 	// If no hash provided, clear checkout state
 	if c.hash == "" {
@@ -108,7 +124,7 @@ func (c *checkoutCommander) run() error {
 
 	c.logger.Debug("checking out conversation",
 		zap.String("hash", c.hash),
-		zap.String("api", c.api),
+		zap.String("api_target", c.apiTarget),
 	)
 
 	// Fetch the conversation history from the API
@@ -147,10 +163,14 @@ func (c *checkoutCommander) run() error {
 
 // fetchHistory calls the API to get the conversation history for a given hash.
 func (c *checkoutCommander) fetchHistory(hash string) (*historyResponse, error) {
-	url := fmt.Sprintf("%s/dag/history/%s", c.api, hash)
+	url := fmt.Sprintf("%s/dag/history/%s", c.apiTarget, hash)
 
 	client := &http.Client{Timeout: 10 * time.Second}
-	resp, err := client.Get(url)
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, url, nil)
+	if err != nil {
+		return nil, fmt.Errorf("creating request: %w", err)
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("requesting history from API: %w", err)
 	}
@@ -176,11 +196,11 @@ func (c *checkoutCommander) fetchHistory(hash string) (*historyResponse, error) 
 
 // extractText concatenates all text content blocks from a message.
 func extractText(content []llm.ContentBlock) string {
-	var text string
+	var b strings.Builder
 	for _, block := range content {
 		if block.Type == "text" {
-			text += block.Text
+			b.WriteString(block.Text)
 		}
 	}
-	return text
+	return b.String()
 }

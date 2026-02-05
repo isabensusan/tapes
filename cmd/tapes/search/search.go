@@ -2,6 +2,7 @@
 package searchcmder
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -14,6 +15,7 @@ import (
 	"go.uber.org/zap"
 
 	apisearch "github.com/papercomputeco/tapes/api/search"
+	"github.com/papercomputeco/tapes/pkg/config"
 	"github.com/papercomputeco/tapes/pkg/logger"
 )
 
@@ -51,28 +53,47 @@ func NewSearchCmd() *cobra.Command {
 		Short: searchShortDesc,
 		Long:  searchLongDesc,
 		Args:  cobra.ExactArgs(1),
+		PreRunE: func(cmd *cobra.Command, _ []string) error {
+			configDir, _ := cmd.Flags().GetString("config-dir")
+			cfger, err := config.NewConfiger(configDir)
+			if err != nil {
+				return fmt.Errorf("loading config: %w", err)
+			}
+
+			cfg, err := cfger.LoadConfig()
+			if err != nil {
+				return fmt.Errorf("loading config: %w", err)
+			}
+
+			if !cmd.Flags().Changed("api-target") {
+				cmder.apiTarget = cfg.Client.APITarget
+			}
+			return nil
+		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cmder.query = args[0]
 
 			var err error
 			cmder.debug, err = cmd.Flags().GetBool("debug")
 			if err != nil {
-				return fmt.Errorf("could not get debug flag: %v", err)
+				return fmt.Errorf("could not get debug flag: %w", err)
 			}
 
 			return cmder.run()
 		},
 	}
 
+	defaults := config.NewDefaultConfig()
 	cmd.Flags().IntVarP(&cmder.topK, "top", "k", 5, "Number of results to return")
-	cmd.Flags().StringVar(&cmder.apiTarget, "api-target", "http://localhost:8081", "Tapes API server URL")
+	cmd.Flags().StringVar(&cmder.apiTarget, "api-target", defaults.Client.APITarget, "Tapes API server URL")
 
 	return cmd
 }
 
 func (c *searchCommander) run() error {
 	c.logger = logger.NewLogger(c.debug)
-	defer c.logger.Sync()
+	defer func() { _ = c.logger.Sync() }()
+	client := &http.Client{}
 
 	c.logger.Debug("searching via API",
 		zap.String("api_target", c.apiTarget),
@@ -93,7 +114,11 @@ func (c *searchCommander) run() error {
 
 	c.logger.Debug("requesting search", zap.String("url", searchURL.String()))
 
-	resp, err := http.Get(searchURL.String())
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, searchURL.String(), nil)
+	if err != nil {
+		return fmt.Errorf("creating search request: %w", err)
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return fmt.Errorf("failed to connect to Tapes API at %s: %w", c.apiTarget, err)
 	}
@@ -108,7 +133,7 @@ func (c *searchCommander) run() error {
 		return fmt.Errorf("search request failed (HTTP %d): %s", resp.StatusCode, string(body))
 	}
 
-	var output apisearch.SearchOutput
+	var output apisearch.Output
 	if err := json.Unmarshal(body, &output); err != nil {
 		return fmt.Errorf("failed to parse search response: %w", err)
 	}
@@ -129,7 +154,7 @@ func (c *searchCommander) run() error {
 	return nil
 }
 
-func (c *searchCommander) printResult(rank int, result apisearch.SearchResult) {
+func (c *searchCommander) printResult(rank int, result apisearch.Result) {
 	fmt.Printf("\n[%d] Score: %.4f\n", rank, result.Score)
 	fmt.Printf("    Hash: %s\n", result.Hash)
 
