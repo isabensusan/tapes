@@ -6,6 +6,9 @@
 /tmp/
 /tapes
 .DS_Store
+/docs
+.envrc
+
 
 # JetBrains IDEs
 .idea/
