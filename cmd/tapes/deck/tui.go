@@ -1172,8 +1172,8 @@ func (m deckModel) viewSession() string {
 	remaining := max(screenHeight-usedLines, 10)
 
 	gap := 3
-	// Table takes 50%, detail pane takes 50%
-	tableWidth := max((m.width-gap)/2, 40)
+	// Table takes ~45%, detail pane takes ~55% (detail is ~20% wider than table)
+	tableWidth := max((m.width-gap)*5/11, 40)
 	detailWidth := m.width - gap - tableWidth
 	if detailWidth < 25 {
 		detailWidth = 25
@@ -2059,9 +2059,9 @@ func (m deckModel) renderConversationTimeline() []string {
 
 	// Header with sort info
 	sortLabel := messageSortOrder[m.messageSort%len(messageSortOrder)]
-	header := deckSectionStyle.Render("conversation timeline") + "  " +
+	headerLeft := deckSectionStyle.Render("conversation timeline") + "  " +
 		deckMutedStyle.Render(fmt.Sprintf("(sort: %s, %d messages)", sortLabel, len(messages)))
-	lines = append(lines, header)
+	lines = append(lines, headerLeft)
 
 	// Build waveform visualization
 	waveformLines := m.buildWaveform(messages)
@@ -2080,7 +2080,7 @@ func (m deckModel) buildWaveform(messages []deck.SessionMessage) []string {
 	}
 
 	// Reserve space for labels and padding
-	labelPrefix := "    "
+	axisWidth := 8
 
 	// Find max tokens for scaling
 	var maxTokens int64
@@ -2094,25 +2094,25 @@ func (m deckModel) buildWaveform(messages []deck.SessionMessage) []string {
 		maxTokens = 1
 	}
 
-	// Waveform bars (using block characters)
-	// We'll use vertical bars to represent token volume
-	bars := []string{}
+	// Waveform bars (multi-line) to represent token volume
+	maxBarHeight := 5
+	barLines := make([]string, maxBarHeight)
 	toolMarkers := []string{}
 	msgNumbers := []string{}
+	gap := " "
 
 	for i, msg := range messages {
-		// Calculate bar height (1-8 levels using Unicode block characters)
+		// Calculate bar height (1-maxBarHeight)
 		ratio := float64(msg.TotalTokens) / float64(maxTokens)
-		barHeight := int(ratio * 8)
+		barHeight := int(ratio * float64(maxBarHeight))
 		if barHeight < 1 {
 			barHeight = 1
 		}
-		if barHeight > 8 {
-			barHeight = 8
+		if barHeight > maxBarHeight {
+			barHeight = maxBarHeight
 		}
 
-		// Choose bar character based on height and role
-		var barChar string
+		// Choose bar style based on role
 		var barStyle lipgloss.Style
 
 		if msg.Role == "user" {
@@ -2121,62 +2121,86 @@ func (m deckModel) buildWaveform(messages []deck.SessionMessage) []string {
 			barStyle = deckRoleAsstStyle // Orange for assistant
 		}
 
-		// Unicode block elements for different heights
-		barChar = getBlockChar(barHeight)
-
-		// Highlight current message
-		if i == m.messageCursor {
-			barChar = deckHighlightStyle.Render(barStyle.Bold(true).Render(barChar))
-		} else {
-			barChar = barStyle.Render(barChar)
+		isCurrent := i == m.messageCursor
+		// Highlight current message with a subtle background
+		if isCurrent {
+			barStyle = barStyle.Copy().Bold(true).Background(colorHighlightBg)
 		}
 
-		// Pad to segment width
-		for len(bars) < len(messages) {
-			bars = append(bars, "")
+		// Build stacked bar from top to bottom
+		for row := 0; row < maxBarHeight; row++ {
+			empty := row < maxBarHeight-barHeight
+			char := " "
+			if !empty {
+				char = "█"
+			}
+			if isCurrent {
+				barLines[row] += barStyle.Render(char) + gap
+			} else if !empty {
+				barLines[row] += barStyle.Render(char) + gap
+			} else {
+				barLines[row] += char + gap
+			}
 		}
-		bars[i] = barChar
 
 		// Tool marker
 		if len(msg.ToolCalls) > 0 {
 			icon := toolUsageIcon(msg.ToolCalls)
-			toolMarkers = append(toolMarkers, lipgloss.NewStyle().Foreground(colorYellow).Render(icon))
+			toolMarkers = append(toolMarkers, lipgloss.NewStyle().Foreground(colorYellow).Render(icon)+gap)
 		} else {
-			toolMarkers = append(toolMarkers, " ")
+			toolMarkers = append(toolMarkers, " "+gap)
 		}
 
 		// Message number (show every 5 or at current position)
 		if i%5 == 0 || i == m.messageCursor {
-			msgNumbers = append(msgNumbers, deckMutedStyle.Render(fmt.Sprintf("%d", i+1)))
+			msgNumbers = append(msgNumbers, deckMutedStyle.Render(fmt.Sprintf("%d", i+1))+gap)
 		} else {
-			msgNumbers = append(msgNumbers, " ")
+			msgNumbers = append(msgNumbers, " "+gap)
 		}
 	}
 
 	// Build the waveform display
-	waveformLine := labelPrefix + strings.Join(bars, "")
-	toolLine := labelPrefix + strings.Join(toolMarkers, "")
-	numberLine := labelPrefix + strings.Join(msgNumbers, "")
+	axisStyle := lipgloss.NewStyle().Foreground(colorBrightBlack)
+	legendLines := []string{
+		deckRoleUserStyle.Render("▇") + " user",
+		deckRoleAsstStyle.Render("▇") + " assistant",
+		lipgloss.NewStyle().Foreground(colorYellow).Render("⚙") + " tools",
+		deckHighlightStyle.Render("▇") + " current",
+	}
+	for len(legendLines) < maxBarHeight {
+		legendLines = append(legendLines, "")
+	}
+	barWidth := lipgloss.Width(barLines[0])
+	for i := 0; i < maxBarHeight; i++ {
+		label := ""
+		switch i {
+		case 0:
+			label = "tokens"
+		case 1:
+			label = formatTokens(maxTokens)
+		case maxBarHeight / 2:
+			label = formatTokens(maxTokens / 2)
+		case maxBarHeight - 1:
+			label = "0"
+		}
+		axis := axisStyle.Render(padRight(label, axisWidth))
+		legendLine := legendLines[i]
+		legendWidth := lipgloss.Width(legendLine)
+		legendPad := max(1, availWidth-axisWidth-barWidth-legendWidth)
+		lines = append(lines, axis+barLines[i]+strings.Repeat(" ", legendPad)+legendLine)
+	}
+	toolLine := strings.Repeat(" ", axisWidth) + strings.Join(toolMarkers, "")
+	numberLine := strings.Repeat(" ", axisWidth) + strings.Join(msgNumbers, "")
 
 	lines = append(lines, "")
-	lines = append(lines, waveformLine)
 	lines = append(lines, toolLine)
 	lines = append(lines, numberLine)
 
-	// Add full-width x-axis line (light gray)
-	xAxisStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("#3A3A3A"))
-	xAxis := xAxisStyle.Render(strings.Repeat("─", availWidth))
-	lines = append(lines, xAxis)
-
-	// Legend
-	legend := fmt.Sprintf("    %s user  %s assistant  %s tools  %s current",
-		deckRoleUserStyle.Render("▇"),
-		deckRoleAsstStyle.Render("▇"),
-		lipgloss.NewStyle().Foreground(colorYellow).Render("⚙"),
-		deckHighlightStyle.Render("▇"),
-	)
-	lines = append(lines, "")
-	lines = append(lines, deckMutedStyle.Render(legend))
+	// // Add full-width x-axis line (light gray)
+	// xAxisStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("#3A3A3A"))
+	// axisLineWidth := max(availWidth-axisWidth, 0)
+	// xAxis := xAxisStyle.Render(strings.Repeat("─", axisLineWidth))
+	// lines = append(lines, strings.Repeat(" ", axisWidth)+xAxis)
 
 	return lines
 }
