@@ -130,12 +130,12 @@ var (
 		"sonnet": "#B656B1", // Base Royal Purple
 		"haiku":  "#8E3F8A", // Deep purple (lowest tier)
 	}
-	// OpenAI - Forest Green family
+	// OpenAI - Cyan family
 	openaiColors = map[string]string{
-		"gpt-4o":      "#6FD48F", // Bright green (main model)
-		"gpt-4":       "#4DA667", // Base Forest Green
-		"gpt-4o-mini": "#3D8553", // Medium green
-		"gpt-3.5":     "#2D6440", // Dark green
+		"gpt-4o":      "#7DD9FF", // Bright cyan
+		"gpt-4":       "#4EB1E9", // Base cyan
+		"gpt-4o-mini": "#3889B8", // Medium cyan
+		"gpt-3.5":     "#2A6588", // Dark cyan
 	}
 	// Google - Electric Cyan family
 	googleColors = map[string]string{
