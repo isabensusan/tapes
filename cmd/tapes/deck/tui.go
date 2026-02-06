@@ -2426,18 +2426,11 @@ func (m deckModel) renderMessageDetailPane(width, height int) []string {
 	contentLines = append(contentLines, timeInfo)
 	contentLines = append(contentLines, "")
 
-	// Token breakdown
-	contentLines = append(contentLines, deckMutedStyle.Render("Tokens:"))
-	contentLines = append(contentLines, fmt.Sprintf("  Input:  %s", formatTokensDetail(msg.InputTokens)))
-	contentLines = append(contentLines, fmt.Sprintf("  Output: %s", formatTokensDetail(msg.OutputTokens)))
-	contentLines = append(contentLines, fmt.Sprintf("  Total:  %s", formatTokensDetail(msg.TotalTokens)))
-	contentLines = append(contentLines, "")
-
-	// Cost breakdown
-	contentLines = append(contentLines, deckMutedStyle.Render("Cost:"))
-	contentLines = append(contentLines, fmt.Sprintf("  Input:  %s", formatCost(msg.InputCost)))
-	contentLines = append(contentLines, fmt.Sprintf("  Output: %s", formatCost(msg.OutputCost)))
-	contentLines = append(contentLines, fmt.Sprintf("  Total:  %s", deckAccentStyle.Render(formatCost(msg.TotalCost))))
+	// Token + cost breakdown (inline to save vertical space)
+	contentLines = append(contentLines, deckMutedStyle.Render("Tokens: ")+
+		fmt.Sprintf("In %s  Out %s  Total %s", formatTokensDetail(msg.InputTokens), formatTokensDetail(msg.OutputTokens), formatTokensDetail(msg.TotalTokens)))
+	contentLines = append(contentLines, deckMutedStyle.Render("Cost:   ")+
+		fmt.Sprintf("In %s  Out %s  Total %s", formatCost(msg.InputCost), formatCost(msg.OutputCost), deckAccentStyle.Render(formatCost(msg.TotalCost))))
 	contentLines = append(contentLines, "")
 
 	// Tools
