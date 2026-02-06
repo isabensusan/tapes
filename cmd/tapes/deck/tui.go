@@ -31,10 +31,20 @@ type deckView int
 const (
 	viewOverview deckView = iota
 	viewSession
+	viewSortModal
+	viewFilterModal
+)
+
+type timePeriod int
+
+const (
+	period30d timePeriod = iota
+	period3m
+	period6m
 )
 
 type deckModel struct {
-	query         *deck.Query
+	query         deck.Querier
 	filters       deck.Filters
 	overview      *deck.Overview
 	detail        *deck.SessionDetail
@@ -46,6 +56,8 @@ type deckModel struct {
 	sortIndex     int
 	statusIndex   int
 	messageSort   int
+	timePeriod    timePeriod
+	modalCursor   int
 	trackToggles  map[int]bool
 	replayActive  bool
 	replayOnLoad  bool
@@ -54,20 +66,72 @@ type deckModel struct {
 }
 
 var (
-	deckTitleStyle      = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("214"))
-	deckMutedStyle      = lipgloss.NewStyle().Foreground(lipgloss.Color("240"))
-	deckAccentStyle     = lipgloss.NewStyle().Foreground(lipgloss.Color("215"))
-	deckDimStyle        = lipgloss.NewStyle().Foreground(lipgloss.Color("236"))
-	deckSectionStyle    = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("252"))
-	deckDividerStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("237"))
-	deckMetricLabel     = lipgloss.NewStyle().Foreground(lipgloss.Color("246")).Bold(true)
-	deckMetricValue     = lipgloss.NewStyle().Foreground(lipgloss.Color("252"))
-	deckHighlightStyle  = lipgloss.NewStyle().Foreground(lipgloss.Color("235")).Background(lipgloss.Color("214")).Bold(true)
-	deckStatusOKStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("70"))
-	deckStatusFailStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("203"))
-	deckStatusWarnStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("214"))
-	deckRoleUserStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("111"))
-	deckRoleAsstStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("220"))
+	// Core color palette - modern, high-contrast design
+	colorBackground  = lipgloss.Color("#1A1A1B") // Obsidian - main background
+	colorForeground  = lipgloss.Color("#E6E4D9") // BoneParchment - primary text
+	colorRed         = lipgloss.Color("#D95433") // Alert Orange
+	colorGreen       = lipgloss.Color("#4DA667") // Forest Green
+	colorYellow      = lipgloss.Color("#F2B84B") // Caution Gold
+	colorBlue        = lipgloss.Color("#4EB1E9") // Electric Cyan
+	colorMagenta     = lipgloss.Color("#B656B1") // Royal Purple
+	colorCyan        = lipgloss.Color("#4EB1E9") // Electric Cyan (same as blue)
+	colorBrightBlack = lipgloss.Color("#4A4A4A") // Muted Slate - inactive elements
+	colorDimmed      = lipgloss.Color("#2A2A2B") // Dimmed Obsidian - subtle elements
+
+	// Complementary shades for UI depth
+	colorHighlightBg = lipgloss.Color("#252526") // Subtle highlight background
+	colorPanelBg     = lipgloss.Color("#212122") // Panel background (slightly lighter than main)
+
+	// UI element styles using the palette
+	deckTitleStyle      = lipgloss.NewStyle().Bold(true).Foreground(colorYellow)
+	deckMutedStyle      = lipgloss.NewStyle().Foreground(colorBrightBlack)
+	deckAccentStyle     = lipgloss.NewStyle().Foreground(colorMagenta)
+	deckDimStyle        = lipgloss.NewStyle().Foreground(colorDimmed)
+	deckSectionStyle    = lipgloss.NewStyle().Bold(true).Foreground(colorForeground)
+	deckDividerStyle    = lipgloss.NewStyle().Foreground(colorDimmed)
+	deckMetricLabel     = lipgloss.NewStyle().Foreground(colorBrightBlack).Bold(true)
+	deckMetricValue     = lipgloss.NewStyle().Foreground(colorForeground)
+	deckHighlightStyle  = lipgloss.NewStyle().Background(colorHighlightBg)
+	deckStatusOKStyle   = lipgloss.NewStyle().Foreground(colorGreen)
+	deckStatusFailStyle = lipgloss.NewStyle().Foreground(colorRed)
+	deckStatusWarnStyle = lipgloss.NewStyle().Foreground(colorYellow)
+	deckRoleUserStyle   = lipgloss.NewStyle().Foreground(colorBlue)
+	deckRoleAsstStyle   = lipgloss.NewStyle().Foreground(colorMagenta)
+	deckModalBgStyle    = lipgloss.NewStyle().Background(colorPanelBg).Foreground(colorForeground).Padding(1, 2)
+	deckModalTitleStyle = lipgloss.NewStyle().Bold(true).Foreground(colorYellow).Padding(0, 1)
+)
+
+// Model color schemes by provider (intensity indicates tier/usage)
+// Using the new color palette
+var (
+	// Anthropic - Royal Purple family
+	claudeColors = map[string]string{
+		"opus":   "#D97BC1", // Bright purple (highest tier)
+		"sonnet": "#B656B1", // Base Royal Purple
+		"haiku":  "#8E3F8A", // Deep purple (lowest tier)
+	}
+	// OpenAI - Forest Green family
+	openaiColors = map[string]string{
+		"gpt-4o":      "#6FD48F", // Bright green (main model)
+		"gpt-4":       "#4DA667", // Base Forest Green
+		"gpt-4o-mini": "#3D8553", // Medium green
+		"gpt-3.5":     "#2D6440", // Dark green
+	}
+	// Google - Electric Cyan family
+	googleColors = map[string]string{
+		"gemini-2.0":     "#7DD9FF", // Bright cyan
+		"gemini-1.5-pro": "#4EB1E9", // Base Electric Cyan
+		"gemini-1.5":     "#3889B8", // Medium cyan
+		"gemma":          "#2A6588", // Dark cyan
+	}
+	// Cost indicator colors (grayscale progression)
+	costColors = []string{
+		"#2A2A2B", // Very dim (cheapest)
+		"#3A3A3B", // Dim
+		"#4A4A4A", // Medium (Muted Slate)
+		"#6A6A6A", // Light
+		"#8A8A8A", // Lightest (most expensive)
+	}
 )
 
 var (
@@ -83,17 +147,18 @@ type deckKeyMap struct {
 	Back   key.Binding
 	Sort   key.Binding
 	Filter key.Binding
+	Period key.Binding
 	Track  key.Binding
 	Replay key.Binding
 	Quit   key.Binding
 }
 
 func (k deckKeyMap) ShortHelp() []key.Binding {
-	return []key.Binding{k.Down, k.Up, k.Enter, k.Back, k.Sort, k.Filter, k.Track, k.Replay, k.Quit}
+	return []key.Binding{k.Down, k.Up, k.Enter, k.Back, k.Sort, k.Filter, k.Period, k.Track, k.Replay, k.Quit}
 }
 
 func (k deckKeyMap) FullHelp() [][]key.Binding {
-	return [][]key.Binding{{k.Down, k.Up, k.Enter, k.Back}, {k.Sort, k.Filter, k.Track, k.Replay, k.Quit}}
+	return [][]key.Binding{{k.Down, k.Up, k.Enter, k.Back}, {k.Sort, k.Filter, k.Period, k.Track, k.Replay, k.Quit}}
 }
 
 func defaultKeyMap() deckKeyMap {
@@ -104,6 +169,7 @@ func defaultKeyMap() deckKeyMap {
 		Back:   key.NewBinding(key.WithKeys("h", "esc"), key.WithHelp("h", "back")),
 		Sort:   key.NewBinding(key.WithKeys("s"), key.WithHelp("s", "sort")),
 		Filter: key.NewBinding(key.WithKeys("f"), key.WithHelp("f", "status")),
+		Period: key.NewBinding(key.WithKeys("p"), key.WithHelp("p", "period")),
 		Track:  key.NewBinding(key.WithKeys("1", "2", "3", "4", "5", "6", "7", "8"), key.WithHelp("1-8", "sessions")),
 		Replay: key.NewBinding(key.WithKeys("r"), key.WithHelp("r", "replay")),
 		Quit:   key.NewBinding(key.WithKeys("q", "ctrl+c"), key.WithHelp("q", "quit")),
@@ -122,7 +188,9 @@ type overviewLoadedMsg struct {
 
 type replayTickMsg time.Time
 
-func runDeckTUI(ctx context.Context, query *deck.Query, filters deck.Filters) error {
+// RunDeckTUI starts the deck TUI with the provided query implementation.
+// This function is exported to allow sandbox and testing environments to inject mock data.
+func RunDeckTUI(ctx context.Context, query deck.Querier, filters deck.Filters) error {
 	overview, err := query.Overview(ctx, filters)
 	if err != nil {
 		return err
@@ -147,7 +215,7 @@ func runDeckTUI(ctx context.Context, query *deck.Query, filters deck.Filters) er
 	return err
 }
 
-func newDeckModel(query *deck.Query, filters deck.Filters, overview *deck.Overview) deckModel {
+func newDeckModel(query deck.Querier, filters deck.Filters, overview *deck.Overview) deckModel {
 	toggles := map[int]bool{}
 	for i := range 8 {
 		toggles[i] = true
@@ -167,6 +235,16 @@ func newDeckModel(query *deck.Query, filters deck.Filters, overview *deck.Overvi
 		}
 	}
 
+	// Determine initial time period from filters
+	period := period30d
+	if filters.Since > 0 {
+		if filters.Since >= 180*24*time.Hour {
+			period = period6m
+		} else if filters.Since >= 90*24*time.Hour {
+			period = period3m
+		}
+	}
+
 	return deckModel{
 		query:        query,
 		filters:      filters,
@@ -176,6 +254,7 @@ func newDeckModel(query *deck.Query, filters deck.Filters, overview *deck.Overvi
 		sortIndex:    sortIndex,
 		statusIndex:  statusIndex,
 		messageSort:  0,
+		timePeriod:   period,
 		keys:         defaultKeyMap(),
 		help:         help.New(),
 	}
@@ -232,16 +311,30 @@ func (m deckModel) Update(msg bubbletea.Msg) (bubbletea.Model, bubbletea.Cmd) {
 }
 
 func (m deckModel) View() string {
+	var base string
 	switch m.view {
 	case viewOverview:
-		return m.viewOverview()
+		base = m.viewOverview()
 	case viewSession:
-		return m.viewSession()
+		base = m.viewSession()
+	case viewSortModal:
+		base = m.viewOverview()
+		return m.overlayModal(base, m.viewSortModal())
+	case viewFilterModal:
+		base = m.viewOverview()
+		return m.overlayModal(base, m.viewFilterModal())
+	default:
+		base = m.viewOverview()
 	}
-	return m.viewOverview()
+	return base
 }
 
 func (m deckModel) handleKey(msg bubbletea.KeyMsg) (bubbletea.Model, bubbletea.Cmd) {
+	// Handle modal views
+	if m.view == viewSortModal || m.view == viewFilterModal {
+		return m.handleModalKey(msg)
+	}
+
 	switch msg.String() {
 	case "ctrl+c", "q":
 		return m, bubbletea.Quit
@@ -260,14 +353,22 @@ func (m deckModel) handleKey(msg bubbletea.KeyMsg) (bubbletea.Model, bubbletea.C
 		}
 	case "s":
 		if m.view == viewOverview {
-			return m.cycleSort()
+			m.view = viewSortModal
+			m.modalCursor = m.sortIndex
+			return m, nil
 		}
 		if m.view == viewSession {
 			return m.cycleMessageSort()
 		}
 	case "f":
 		if m.view == viewOverview {
-			return m.cycleStatus()
+			m.view = viewFilterModal
+			m.modalCursor = m.statusIndex
+			return m, nil
+		}
+	case "p":
+		if m.view == viewOverview {
+			return m.cyclePeriod()
 		}
 	case "r":
 		if m.view == viewSession {
@@ -294,6 +395,43 @@ func (m deckModel) handleKey(msg bubbletea.KeyMsg) (bubbletea.Model, bubbletea.C
 		}
 	}
 
+	return m, nil
+}
+
+func (m deckModel) handleModalKey(msg bubbletea.KeyMsg) (bubbletea.Model, bubbletea.Cmd) {
+	switch msg.String() {
+	case "ctrl+c", "q":
+		return m, bubbletea.Quit
+	case "esc", "h":
+		m.view = viewOverview
+		return m, nil
+	case "j", "down":
+		if m.view == viewSortModal {
+			m.modalCursor = (m.modalCursor + 1) % len(sortOrder)
+		} else if m.view == viewFilterModal {
+			m.modalCursor = (m.modalCursor + 1) % len(statusFilters)
+		}
+		return m, nil
+	case "k", "up":
+		if m.view == viewSortModal {
+			m.modalCursor = (m.modalCursor - 1 + len(sortOrder)) % len(sortOrder)
+		} else if m.view == viewFilterModal {
+			m.modalCursor = (m.modalCursor - 1 + len(statusFilters)) % len(statusFilters)
+		}
+		return m, nil
+	case "enter", "l":
+		if m.view == viewSortModal {
+			m.sortIndex = m.modalCursor
+			m.filters.Sort = sortOrder[m.sortIndex]
+			m.view = viewOverview
+			return m, loadOverviewCmd(m.query, m.filters)
+		} else if m.view == viewFilterModal {
+			m.statusIndex = m.modalCursor
+			m.filters.Status = statusFilters[m.statusIndex]
+			m.view = viewOverview
+			return m, loadOverviewCmd(m.query, m.filters)
+		}
+	}
 	return m, nil
 }
 
@@ -336,6 +474,12 @@ func (m deckModel) cycleStatus() (bubbletea.Model, bubbletea.Cmd) {
 	return m, loadOverviewCmd(m.query, m.filters)
 }
 
+func (m deckModel) cyclePeriod() (bubbletea.Model, bubbletea.Cmd) {
+	m.timePeriod = (m.timePeriod + 1) % 3
+	m.filters.Since = periodToDuration(m.timePeriod)
+	return m, loadOverviewCmd(m.query, m.filters)
+}
+
 func (m deckModel) cycleMessageSort() (bubbletea.Model, bubbletea.Cmd) {
 	m.messageSort = (m.messageSort + 1) % len(messageSortOrder)
 	if len(m.sortedMessages()) == 0 {
@@ -375,31 +519,187 @@ func (m deckModel) viewOverview() string {
 }
 
 func (m deckModel) viewMetrics(stats deckOverviewStats) string {
+	// Period selector header with box background for active
+	periodLabel := periodToLabel(m.timePeriod)
+	periods := []string{"30d", "3M", "6M"}
+	periodParts := []string{}
+	for _, p := range periods {
+		if p == periodLabel {
+			// Active period with filled background
+			periodParts = append(periodParts, deckHighlightStyle.Render(" "+p+" "))
+		} else {
+			// Inactive period
+			periodParts = append(periodParts, deckMutedStyle.Render(p))
+		}
+	}
+	periodSelector := strings.Join(periodParts, "  ") + "  " + deckDimStyle.Render("(p to change)")
+
+	lines := []string{periodSelector, ""}
+
+	// Calculate metrics
 	avgCost := safeDivide(stats.TotalCost, float64(max(1, stats.TotalSessions)))
 	avgTime := time.Duration(int64(stats.TotalDuration) / int64(max(1, stats.TotalSessions)))
 	avgTools := stats.TotalToolCalls / max(1, stats.TotalSessions)
 
-	headers := []string{"TOTAL SPEND", "TOKENS USED", "AGENT TIME", "TOOL CALLS", "SUCCESS"}
-	values := []string{
-		formatCost(stats.TotalCost),
-		fmt.Sprintf("%s in %s out", formatTokens(stats.InputTokens), formatTokens(stats.OutputTokens)),
-		formatDuration(stats.TotalDuration),
-		strconv.Itoa(stats.TotalToolCalls),
-		formatPercent(stats.SuccessRate),
-	}
-	avgValues := []string{
-		formatCost(avgCost) + " avg",
-		fmt.Sprintf("%s in %s out", formatTokens(avgTokenCount(stats.InputTokens, stats.TotalSessions)), formatTokens(avgTokenCount(stats.OutputTokens, stats.TotalSessions))),
-		formatDuration(avgTime) + " avg",
-		fmt.Sprintf("%d avg", avgTools),
-		fmt.Sprintf("%d/%d", stats.Completed, stats.TotalSessions),
+	// Prepare metric data with comparisons
+	type metricData struct {
+		label      string
+		value      string
+		change     string
+		changeIcon string
+		isPositive bool
 	}
 
-	lines := []string{
-		renderMetricRow(m.width, headers, deckMetricLabel),
-		renderMetricRow(m.width, values, deckMetricValue),
-		deckMutedStyle.Render(renderMetricRow(m.width, avgValues, deckMutedStyle)),
+	metrics := []metricData{
+		{
+			label: "TOTAL SPEND",
+			value: formatCost(stats.TotalCost),
+		},
+		{
+			label: "TOKENS USED",
+			value: fmt.Sprintf("%s in / %s out", formatTokens(stats.InputTokens), formatTokens(stats.OutputTokens)),
+		},
+		{
+			label: "AGENT TIME",
+			value: formatDuration(stats.TotalDuration),
+		},
+		{
+			label: "TOOL CALLS",
+			value: strconv.Itoa(stats.TotalToolCalls),
+		},
+		{
+			label: "SUCCESS RATE",
+			value: formatPercent(stats.SuccessRate),
+		},
 	}
+
+	// Add comparison data if available
+	if m.overview != nil && m.overview.PreviousPeriod != nil {
+		prev := m.overview.PreviousPeriod
+
+		// Cost comparison
+		if prev.TotalCost > 0 {
+			change := ((stats.TotalCost - prev.TotalCost) / prev.TotalCost) * 100
+			metrics[0].change = fmt.Sprintf("%.1f%%", abs(change))
+			metrics[0].changeIcon = changeArrow(change)
+			metrics[0].isPositive = change < 0 // Lower cost is better
+		}
+
+		// Tokens comparison
+		prevTokens := prev.TotalTokens
+		currTokens := stats.InputTokens + stats.OutputTokens
+		if prevTokens > 0 {
+			change := ((float64(currTokens) - float64(prevTokens)) / float64(prevTokens)) * 100
+			metrics[1].change = fmt.Sprintf("%.1f%%", abs(change))
+			metrics[1].changeIcon = changeArrow(change)
+			metrics[1].isPositive = change > 0 // More tokens means more usage
+		}
+
+		// Duration comparison
+		if prev.TotalDuration > 0 {
+			change := ((float64(stats.TotalDuration) - float64(prev.TotalDuration)) / float64(prev.TotalDuration)) * 100
+			metrics[2].change = fmt.Sprintf("%.1f%%", abs(change))
+			metrics[2].changeIcon = changeArrow(change)
+			metrics[2].isPositive = change > 0 // More time means more work
+		}
+
+		// Tool calls comparison
+		if prev.TotalToolCalls > 0 {
+			change := ((float64(stats.TotalToolCalls) - float64(prev.TotalToolCalls)) / float64(prev.TotalToolCalls)) * 100
+			metrics[3].change = fmt.Sprintf("%.1f%%", abs(change))
+			metrics[3].changeIcon = changeArrow(change)
+			metrics[3].isPositive = change > 0
+		}
+
+		// Success rate comparison
+		if prev.SuccessRate > 0 {
+			change := ((stats.SuccessRate - prev.SuccessRate) / prev.SuccessRate) * 100
+			metrics[4].change = fmt.Sprintf("%.1f%%", abs(change))
+			metrics[4].changeIcon = changeArrow(change)
+			metrics[4].isPositive = change > 0 // Higher success is better
+		}
+	}
+
+	// Render metrics in a grid
+	cols := len(metrics)
+	if cols == 0 {
+		return strings.Join(lines, "\n")
+	}
+
+	lineWidth := m.width
+	if lineWidth <= 0 {
+		lineWidth = 80
+	}
+
+	spaceWidth := (cols - 1) * 3
+	colWidth := max((lineWidth-spaceWidth)/cols, 16)
+
+	// Label style with more contrast and bold value style
+	labelStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("#8A8079")).Bold(true)
+	highlightValueStyle := lipgloss.NewStyle().Foreground(colorForeground).Bold(true)
+	dimSeparator := deckDimStyle.Render(" │ ")
+
+	// Render labels with separators
+	labels := make([]string, 0, cols)
+	for i, metric := range metrics {
+		labels = append(labels, labelStyle.Render(fitCell(metric.label, colWidth)))
+		if i < cols-1 {
+			labels = append(labels, dimSeparator)
+		}
+	}
+	lines = append(lines, strings.Join(labels, ""))
+
+	// Render values with separators
+	values := make([]string, 0, cols)
+	for i, metric := range metrics {
+		values = append(values, highlightValueStyle.Render(fitCell(metric.value, colWidth)))
+		if i < cols-1 {
+			values = append(values, dimSeparator)
+		}
+	}
+	lines = append(lines, strings.Join(values, ""))
+
+	// Render comparisons with color only on arrow
+	if m.overview != nil && m.overview.PreviousPeriod != nil {
+		lightGrayStyle := lipgloss.NewStyle().Foreground(colorBrightBlack)
+		comparisons := make([]string, 0, cols)
+		for i, metric := range metrics {
+			if metric.change != "" {
+				var arrowStyle lipgloss.Style
+				if metric.isPositive {
+					arrowStyle = deckStatusOKStyle
+				} else {
+					arrowStyle = deckStatusFailStyle
+				}
+				// Color only the arrow, rest is light gray
+				comp := arrowStyle.Render(metric.changeIcon) + " " + lightGrayStyle.Render(metric.change+" vs prev")
+				comparisons = append(comparisons, fitCell(comp, colWidth))
+			} else {
+				comparisons = append(comparisons, deckMutedStyle.Render(fitCell("—", colWidth)))
+			}
+			if i < cols-1 {
+				comparisons = append(comparisons, dimSeparator)
+			}
+		}
+		lines = append(lines, strings.Join(comparisons, ""))
+	}
+
+	// Add average row (no blank line before, pull closer)
+	avgValues := []string{
+		formatCost(avgCost) + " avg",
+		fmt.Sprintf("%s / %s avg", formatTokens(avgTokenCount(stats.InputTokens, stats.TotalSessions)), formatTokens(avgTokenCount(stats.OutputTokens, stats.TotalSessions))),
+		formatDuration(avgTime) + " avg",
+		fmt.Sprintf("%d avg", avgTools),
+		fmt.Sprintf("%d/%d complete", stats.Completed, stats.TotalSessions),
+	}
+	avgLine := make([]string, 0)
+	for i, val := range avgValues {
+		avgLine = append(avgLine, deckMutedStyle.Render(fitCell(val, colWidth)))
+		if i < cols-1 {
+			avgLine = append(avgLine, dimSeparator)
+		}
+	}
+	lines = append(lines, deckMutedStyle.Render(strings.Join(avgLine, "")))
 
 	return strings.Join(lines, "\n")
 }
@@ -409,7 +709,39 @@ func (m deckModel) viewCostByModel(stats deckOverviewStats) string {
 		return deckMutedStyle.Render("cost by model: no data")
 	}
 
-	lines := []string{deckSectionStyle.Render("cost by model"), renderRule(m.width)}
+	// Calculate chart dimensions dynamically based on available width
+	gap := 4
+	availableWidth := m.width
+
+	// Ensure minimum total width
+	minTotalWidth := 100
+	if availableWidth < minTotalWidth {
+		availableWidth = minTotalWidth
+	}
+
+	// Split available width between charts (40% cost, 60% status)
+	costChartWidth := (availableWidth - gap) * 2 / 5
+	statusChartWidth := availableWidth - gap - costChartWidth
+
+	// Cost by model chart
+	costLines := m.renderCostByModelChart(stats, costChartWidth)
+
+	// Status chart
+	statusLines := m.renderStatusPieChart(stats, statusChartWidth)
+
+	// Combine side by side with gap
+	combined := joinColumns(costLines, statusLines, gap)
+
+	return strings.Join(combined, "\n")
+}
+
+func (m deckModel) renderCostByModelChart(stats deckOverviewStats, width int) []string {
+	// Ensure minimum width
+	minWidth := 40
+	if width < minWidth {
+		width = minWidth
+	}
+
 	maxCost := 0.0
 	for _, cost := range stats.CostByModel {
 		if cost.TotalCost > maxCost {
@@ -417,13 +749,149 @@ func (m deckModel) viewCostByModel(stats deckOverviewStats) string {
 		}
 	}
 
+	// Create box with overlapping title
+	title := " cost by model "
+	titleLen := len(title)
+	leftDash := max(0, (width-titleLen)/2)
+	rightDash := max(0, width-titleLen-leftDash)
+	topBorder := deckDimStyle.Render("┌"+strings.Repeat("─", leftDash)) + deckMutedStyle.Render(title) + deckDimStyle.Render(strings.Repeat("─", rightDash)+"┐")
+	lines := []string{topBorder}
+
+	barWidth := 15 // Bar width for cost visualization
+
 	for _, cost := range sortedModelCosts(stats.CostByModel) {
-		bar := renderBar(cost.TotalCost, maxCost, 24)
-		line := fmt.Sprintf("* %-16s %s %s  %d sessions", cost.Model, deckAccentStyle.Render(bar), formatCost(cost.TotalCost), cost.SessionCount)
-		lines = append(lines, line)
+		bar := renderBar(cost.TotalCost, maxCost, barWidth)
+		// Use model color for the bar
+		modelColorHex := getModelColor(cost.Model)
+		coloredBar := lipgloss.NewStyle().Foreground(lipgloss.Color(modelColorHex)).Render(bar)
+
+		line := fmt.Sprintf(" %-17s %s %s %d", cost.Model, coloredBar, formatCost(cost.TotalCost), cost.SessionCount)
+		// Calculate padding to fill the width
+		contentWidth := lipgloss.Width(line)
+		paddingNeeded := width - contentWidth
+		if paddingNeeded < 0 {
+			paddingNeeded = 0
+		}
+		paddedLine := line + strings.Repeat(" ", paddingNeeded)
+		lines = append(lines, deckDimStyle.Render("│")+paddedLine+deckDimStyle.Render("│"))
 	}
 
-	return strings.Join(lines, "\n")
+	// Add empty line for spacing
+	lines = append(lines, deckDimStyle.Render("│"+strings.Repeat(" ", width)+"│"))
+
+	bottomBorder := deckDimStyle.Render("└" + strings.Repeat("─", width) + "┘")
+	lines = append(lines, bottomBorder)
+
+	return lines
+}
+
+func (m deckModel) renderStatusPieChart(stats deckOverviewStats, width int) []string {
+	// Ensure minimum width
+	minWidth := 55
+	if width < minWidth {
+		width = minWidth
+	}
+
+	// Calculate percentages
+	completedPct := float64(stats.Completed) / float64(stats.TotalSessions) * 100
+	failed := countByStatusInStats(stats, deck.StatusFailed)
+	abandoned := countByStatusInStats(stats, deck.StatusAbandoned)
+	failedPct := float64(failed) / float64(stats.TotalSessions) * 100
+	abandonedPct := float64(abandoned) / float64(stats.TotalSessions) * 100
+
+	// Mock efficiency data
+	efficiency := struct {
+		perSession float64
+		perMinute  float64
+		tokPerMin  int
+	}{
+		perSession: 0.038,
+		perMinute:  0.001,
+		tokPerMin:  34,
+	}
+
+	// Create box
+	title := " session status "
+	titleLen := len(title)
+	leftDash := max(0, (width-titleLen)/2)
+	rightDash := max(0, width-titleLen-leftDash)
+	topBorder := deckDimStyle.Render("┌"+strings.Repeat("─", leftDash)) + deckMutedStyle.Render(title) + deckDimStyle.Render(strings.Repeat("─", rightDash)+"┐")
+	lines := []string{topBorder}
+
+	// Horizontal bar visualization
+	barWidth := width - 2 // Account for 1 space padding on each side
+	completedWidth := int(float64(barWidth) * completedPct / 100)
+	failedWidth := int(float64(barWidth) * failedPct / 100)
+	abandonedWidth := barWidth - completedWidth - failedWidth
+
+	bar := deckStatusOKStyle.Render(strings.Repeat("█", completedWidth)) +
+		deckStatusFailStyle.Render(strings.Repeat("█", failedWidth)) +
+		deckStatusWarnStyle.Render(strings.Repeat("█", abandonedWidth))
+
+	lines = append(lines, deckDimStyle.Render("│")+" "+bar+" "+deckDimStyle.Render("│"))
+	lines = append(lines, deckDimStyle.Render("│"+strings.Repeat(" ", width)+"│"))
+
+	// Status breakdown - all on one line horizontally
+	legendLine := fmt.Sprintf(" %s completed %2.0f%% (%d)  %s failed %2.0f%% (%d)  %s abandoned %2.0f%% (%d)",
+		deckStatusOKStyle.Render("●"), completedPct, stats.Completed,
+		deckStatusFailStyle.Render("●"), failedPct, failed,
+		deckStatusWarnStyle.Render("●"), abandonedPct, abandoned)
+
+	lines = append(lines,
+		deckDimStyle.Render("│")+legendLine+strings.Repeat(" ", max(0, width-lipgloss.Width(legendLine)))+deckDimStyle.Render("│"),
+		deckDimStyle.Render("│"+strings.Repeat(" ", width)+"│"),
+	)
+
+	// Efficiency metrics - simplified to fit
+	efficiencyLine := fmt.Sprintf(" %s %s/sess  %d tok/m",
+		deckMutedStyle.Render("eff:"),
+		formatCost(efficiency.perSession),
+		efficiency.tokPerMin)
+
+	lines = append(lines, deckDimStyle.Render("│")+efficiencyLine+strings.Repeat(" ", max(0, width-lipgloss.Width(efficiencyLine)))+deckDimStyle.Render("│"))
+
+	bottomBorder := deckDimStyle.Render("└" + strings.Repeat("─", width) + "┘")
+	lines = append(lines, bottomBorder)
+
+	return lines
+}
+
+func getModelColor(model string) string {
+	modelLower := strings.ToLower(model)
+
+	// Check for Claude models
+	for tier, color := range claudeColors {
+		if strings.Contains(modelLower, tier) {
+			return color
+		}
+	}
+
+	// Check for OpenAI models
+	for modelName, color := range openaiColors {
+		if strings.Contains(modelLower, modelName) || strings.Contains(modelLower, strings.ReplaceAll(modelName, "-", "")) {
+			return color
+		}
+	}
+
+	// Check for Google models
+	for modelName, color := range googleColors {
+		if strings.Contains(modelLower, modelName) || strings.Contains(modelLower, strings.ReplaceAll(modelName, "-", "")) {
+			return color
+		}
+	}
+
+	return "#BA8161" // Default magenta
+}
+
+func countByStatusInStats(stats deckOverviewStats, status string) int {
+	switch status {
+	case deck.StatusFailed:
+		return stats.Failed
+	case deck.StatusAbandoned:
+		return stats.Abandoned
+	default:
+		return 0
+	}
 }
 
 func (m deckModel) viewSessionList() string {
@@ -438,42 +906,158 @@ func (m deckModel) viewSessionList() string {
 	if status == "" {
 		status = "all"
 	}
-	lines := []string{deckSectionStyle.Render(fmt.Sprintf("sessions (sort: %s, status: %s)", m.filters.Sort, status)), renderRule(m.width)}
-	lines = append(lines, deckMutedStyle.Render("  label           model        dur     tokens    cost    tools  msgs  status"))
+
+	// Action buttons
+	sortBtn := deckAccentStyle.Render("[s]") + " sort"
+	filterBtn := deckAccentStyle.Render("[f]") + " filter"
+	actions := "  " + sortBtn + "  " + filterBtn
+
+	lines := []string{
+		deckSectionStyle.Render(fmt.Sprintf("sessions (sort: %s, status: %s)", m.filters.Sort, status)) + actions,
+		renderRule(m.width),
+	}
+
+	// Calculate column widths based on actual content
+	type rowData struct {
+		label         string
+		model         string
+		modelColored  string
+		dur           string
+		tokens        string
+		costInd       string
+		cost          string
+		tools         string
+		msgs          string
+		statusCircle  string
+		statusText    string
+	}
+
+	rows := make([]rowData, maxVisible)
+
+	// Column width tracking
+	maxLabelW := len("label")
+	maxModelW := len("model")
+	maxDurW := len("dur")
+	maxTokensW := len("tokens")
+	maxCostIndW := 0 // Calculate from actual data
+	maxCostW := len("cost")
+	maxToolsW := len("tools")
+	maxMsgsW := len("msgs")
+	maxStatusW := len("status")
+
+	// First pass: collect data and measure widths
 	for i := range maxVisible {
 		session := m.overview.Sessions[i]
-		cursor := " "
-		if i == m.cursor {
-			cursor = ">"
+
+		rows[i].label = session.Label
+		rows[i].model = session.Model
+		rows[i].modelColored = colorizeModel(session.Model)
+		rows[i].dur = formatDuration(session.Duration)
+		rows[i].tokens = formatTokens(session.InputTokens + session.OutputTokens)
+		rows[i].costInd = formatCostIndicator(session.TotalCost, m.overview.Sessions)
+		rows[i].cost = formatCost(session.TotalCost)
+		rows[i].tools = strconv.Itoa(session.ToolCalls)
+		rows[i].msgs = strconv.Itoa(session.MessageCount)
+		rows[i].statusCircle, rows[i].statusText = formatStatusWithCircle(session.Status)
+
+		// Measure widths (without ANSI codes for models/status)
+		if len(rows[i].label) > maxLabelW {
+			maxLabelW = len(rows[i].label)
+		}
+		if len(rows[i].model) > maxModelW {
+			maxModelW = len(rows[i].model)
+		}
+		if len(rows[i].dur) > maxDurW {
+			maxDurW = len(rows[i].dur)
+		}
+		if len(rows[i].tokens) > maxTokensW {
+			maxTokensW = len(rows[i].tokens)
+		}
+		// Measure cost indicator width (strip ANSI codes)
+		costIndWidth := lipgloss.Width(rows[i].costInd)
+		if costIndWidth > maxCostIndW {
+			maxCostIndW = costIndWidth
+		}
+		if len(rows[i].cost) > maxCostW {
+			maxCostW = len(rows[i].cost)
+		}
+		if len(rows[i].tools) > maxToolsW {
+			maxToolsW = len(rows[i].tools)
+		}
+		if len(rows[i].msgs) > maxMsgsW {
+			maxMsgsW = len(rows[i].msgs)
+		}
+		if len(session.Status) > maxStatusW {
+			maxStatusW = len(session.Status)
+		}
+	}
+
+	// Calculate total width used by fixed columns (excluding label)
+	// Format: "  " + rowNum + " " + label + "  " + model + "  " + dur + "  " + tokens + "  " + costInd + " " + cost + "  " + tools + "  " + msgs + "  " + status
+	fixedWidth := 2 + 1 + 1 + 2 + maxModelW + 2 + maxDurW + 2 + maxTokensW + 2 + maxCostIndW + 1 + maxCostW + 2 + maxToolsW + 2 + maxMsgsW + 2 + 1 + maxStatusW
+
+	// Expand label column to use remaining width
+	availableLabelWidth := m.width - fixedWidth
+	if availableLabelWidth > maxLabelW {
+		maxLabelW = availableLabelWidth
+	}
+
+	// Render header with calculated widths and sort indicator
+	sortIndicator := ""
+	switch m.filters.Sort {
+	case "cost":
+		sortIndicator = " ↓"
+	case "time":
+		sortIndicator = " ↓"
+	case "tokens":
+		sortIndicator = " ↓"
+	case "duration":
+		sortIndicator = " ↓"
+	}
+
+	headerParts := []string{
+		"  " + padRight("label", maxLabelW),
+		padRight("model", maxModelW),
+		padRight("dur", maxDurW),
+		padRight("tokens", maxTokensW),
+		padRight("cost"+func() string {
+			if m.filters.Sort == "cost" {
+				return sortIndicator
+			}
+			return ""
+		}(), maxCostIndW+1+maxCostW),
+		padRight("tools", maxToolsW),
+		padRight("msgs", maxMsgsW),
+		"status",
+	}
+	lines = append(lines, deckMutedStyle.Render(strings.Join(headerParts, "  ")))
+
+	// Second pass: render rows with consistent widths
+	for i := range maxVisible {
+		rowNum := strconv.Itoa(i + 1)
+
+		// Build row with proper padding
+		// Pad cost indicator to ensure alignment
+		costIndPadded := padRightWithColor(rows[i].costInd, "", maxCostIndW)
+
+		parts := []string{
+			rowNum + " " + padRight(rows[i].label, maxLabelW),
+			padRightWithColor(rows[i].modelColored, rows[i].model, maxModelW),
+			padRight(rows[i].dur, maxDurW),
+			padRight(rows[i].tokens, maxTokensW),
+			costIndPadded + " " + padRight(rows[i].cost, maxCostW),
+			padRight(rows[i].tools, maxToolsW),
+			padRight(rows[i].msgs, maxMsgsW),
+			rows[i].statusCircle + " " + rows[i].statusText,
 		}
 
-		var toggle string
-		if m.trackToggles[i] {
-			toggle = strconv.Itoa(i + 1)
+		line := strings.Join(parts, "  ")
+
+		// Add cursor marker for selected row
+		if i == m.cursor {
+			line = deckHighlightStyle.Render(">" + line)
 		} else {
-			toggle = "-"
-		}
-
-		statusValue := session.Status
-		statusStyle := statusStyleFor(statusValue)
-		line := fmt.Sprintf("%s %s %-14s %-12s %6s %9s %8s  %5d  %4d  %s",
-			cursor,
-			toggle,
-			truncateText(session.Label, 14),
-			truncateText(session.Model, 12),
-			formatDuration(session.Duration),
-			formatTokens(session.InputTokens+session.OutputTokens),
-			formatCost(session.TotalCost),
-			session.ToolCalls,
-			session.MessageCount,
-			statusStyle.Render(statusValue),
-		)
-
-		if !m.trackToggles[i] {
-			line = deckDimStyle.Render(line)
-		}
-		if i == m.cursor {
-			line = deckHighlightStyle.Render(line)
+			line = " " + line
 		}
 
 		lines = append(lines, line)
@@ -559,21 +1143,147 @@ func (m deckModel) viewSession() string {
 }
 
 func (m deckModel) viewFooter() string {
-	return deckMutedStyle.Render(m.help.View(m.keys))
+	helpText := "j down • k up • enter drill • h back • s sort • f status • p period • 1-8 sessions • r replay • q quit"
+	return deckMutedStyle.Render(helpText)
 }
 
 func (m deckModel) viewSessionFooter() string {
 	return deckMutedStyle.Render(m.help.View(m.keys))
 }
 
-func loadOverviewCmd(query *deck.Query, filters deck.Filters) bubbletea.Cmd {
+func (m deckModel) viewSortModal() string {
+	lines := []string{
+		deckModalTitleStyle.Render("SORT BY"),
+		"",
+	}
+
+	sortLabels := map[string]string{
+		"cost":     "Total Cost",
+		"time":     "End Time",
+		"tokens":   "Total Tokens",
+		"duration": "Duration",
+	}
+
+	for i, sortKey := range sortOrder {
+		label := sortLabels[sortKey]
+		if label == "" {
+			label = sortKey
+		}
+
+		cursor := "  "
+		if i == m.modalCursor {
+			cursor = "> "
+			label = deckHighlightStyle.Render(label)
+		} else if i == m.sortIndex {
+			label = deckAccentStyle.Render(label)
+		}
+
+		lines = append(lines, cursor+label)
+	}
+
+	lines = append(lines, "", deckMutedStyle.Render("↑↓ navigate • enter select • esc cancel"))
+
+	return deckModalBgStyle.Render(strings.Join(lines, "\n"))
+}
+
+func (m deckModel) viewFilterModal() string {
+	lines := []string{
+		deckModalTitleStyle.Render("FILTER BY STATUS"),
+		"",
+	}
+
+	filterLabels := map[string]string{
+		"":                    "All Sessions",
+		deck.StatusCompleted:  "Completed",
+		deck.StatusFailed:     "Failed",
+		deck.StatusAbandoned:  "Abandoned",
+	}
+
+	for i, status := range statusFilters {
+		label := filterLabels[status]
+		if label == "" {
+			label = "Unknown"
+		}
+
+		cursor := "  "
+		if i == m.modalCursor {
+			cursor = "> "
+			label = deckHighlightStyle.Render(label)
+		} else if i == m.statusIndex {
+			label = deckAccentStyle.Render(label)
+		}
+
+		lines = append(lines, cursor+label)
+	}
+
+	lines = append(lines, "", deckMutedStyle.Render("↑↓ navigate • enter select • esc cancel"))
+
+	return deckModalBgStyle.Render(strings.Join(lines, "\n"))
+}
+
+func (m deckModel) overlayModal(base, modal string) string {
+	baseLines := strings.Split(base, "\n")
+	modalLines := strings.Split(modal, "\n")
+
+	// Center the modal
+	modalWidth := lipgloss.Width(modalLines[0])
+	modalHeight := len(modalLines)
+
+	startY := max((m.height-modalHeight)/2, 2)
+	startX := max((m.width-modalWidth)/2, 0)
+
+	// Overlay modal on base
+	for i, modalLine := range modalLines {
+		y := startY + i
+		if y >= 0 && y < len(baseLines) {
+			baseLine := baseLines[y]
+			baseWidth := lipgloss.Width(baseLine)
+
+			if startX < baseWidth {
+				// Calculate how much of the modal to show
+				before := ""
+				after := ""
+
+				// Get portion before modal
+				if startX > 0 {
+					beforeWidth := 0
+					for _, r := range baseLine {
+						if beforeWidth >= startX {
+							break
+						}
+						before += string(r)
+						beforeWidth++
+					}
+				}
+
+				// Get portion after modal
+				afterStart := startX + lipgloss.Width(modalLine)
+				if afterStart < baseWidth {
+					currentWidth := 0
+					for _, r := range baseLine {
+						if currentWidth >= afterStart {
+							after += string(r)
+						}
+						currentWidth++
+					}
+				}
+
+				baseLines[y] = before + modalLine + after
+			}
+		}
+	}
+
+	return strings.Join(baseLines, "\n")
+}
+
+func loadOverviewCmd(query deck.Querier, filters deck.Filters) bubbletea.Cmd {
 	return func() bubbletea.Msg {
 		overview, err := query.Overview(context.Background(), filters)
 		return overviewLoadedMsg{overview: overview, err: err}
 	}
 }
 
-func loadSessionCmd(query *deck.Query, sessionID string) bubbletea.Cmd {
+func loadSessionCmd(query deck.Querier, sessionID string) bubbletea.Cmd {
 	return func() bubbletea.Msg {
 		detail, err := query.SessionDetail(context.Background(), sessionID)
 		return sessionLoadedMsg{detail: detail, err: err}
@@ -616,6 +1326,144 @@ func clamp(value, upper int) int {
 		return upper
 	}
 	return value
+}
+
+func periodToDuration(p timePeriod) time.Duration {
+	switch p {
+	case period30d:
+		return 30 * 24 * time.Hour
+	case period3m:
+		return 90 * 24 * time.Hour
+	case period6m:
+		return 180 * 24 * time.Hour
+	default:
+		return 30 * 24 * time.Hour
+	}
+}
+
+func periodToLabel(p timePeriod) string {
+	switch p {
+	case period30d:
+		return "30d"
+	case period3m:
+		return "3M"
+	case period6m:
+		return "6M"
+	default:
+		return "30d"
+	}
+}
+
+func changeArrow(change float64) string {
+	if change > 0 {
+		return "↑"
+	}
+	if change < 0 {
+		return "↓"
+	}
+	return "→"
+}
+
+func abs(x float64) float64 {
+	if x < 0 {
+		return -x
+	}
+	return x
+}
+
+func formatCostIndicator(cost float64, allSessions []deck.SessionSummary) string {
+	if len(allSessions) == 0 {
+		return deckMutedStyle.Render("$")
+	}
+
+	// Find min and max costs
+	minCost := cost
+	maxCost := cost
+	for _, s := range allSessions {
+		if s.TotalCost < minCost {
+			minCost = s.TotalCost
+		}
+		if s.TotalCost > maxCost {
+			maxCost = s.TotalCost
+		}
+	}
+
+	// Normalize cost to 0-1 range
+	var ratio float64
+	if maxCost > minCost {
+		ratio = (cost - minCost) / (maxCost - minCost)
+	} else {
+		ratio = 0.5
+	}
+
+	// Map to $ symbols (1-5)
+	symbols := int(ratio*4) + 1
+	if symbols > 5 {
+		symbols = 5
+	}
+	if symbols < 1 {
+		symbols = 1
+	}
+
+	// Create indicator with color
+	indicator := strings.Repeat("$", symbols)
+	colorIndex := symbols - 1
+	if colorIndex >= len(costColors) {
+		colorIndex = len(costColors) - 1
+	}
+
+	style := lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: costColors[colorIndex], Dark: costColors[colorIndex]})
+	return style.Render(indicator)
+}
+
+func colorizeModel(model string) string {
+	modelLower := strings.ToLower(model)
+
+	// Check for Claude models
+	for tier, color := range claudeColors {
+		if strings.Contains(modelLower, tier) {
+			return lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: color, Dark: color}).Render(model)
+		}
+	}
+
+	// Check for OpenAI models
+	for modelName, color := range openaiColors {
+		if strings.Contains(modelLower, modelName) || strings.Contains(modelLower, strings.ReplaceAll(modelName, "-", "")) {
+			return lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: color, Dark: color}).Render(model)
+		}
+	}
+
+	// Check for Google models
+	for modelName, color := range googleColors {
+		if strings.Contains(modelLower, modelName) || strings.Contains(modelLower, strings.ReplaceAll(modelName, "-", "")) {
+			return lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: color, Dark: color}).Render(model)
+		}
+	}
+
+	// Default color for unknown models
+	return deckMutedStyle.Render(model)
+}
+
+func formatStatusWithCircle(status string) (string, string) {
+	var circle string
+	text := status
+
+	switch status {
+	case deck.StatusCompleted:
+		circle = deckStatusOKStyle.Render("●")
+		text = lipgloss.NewStyle().Foreground(colorForeground).Render(text)
+	case deck.StatusFailed:
+		circle = deckStatusFailStyle.Render("●")
+		text = lipgloss.NewStyle().Foreground(colorForeground).Render(text)
+	case deck.StatusAbandoned:
+		circle = deckStatusWarnStyle.Render("●")
+		text = lipgloss.NewStyle().Foreground(colorForeground).Render(text)
+	default:
+		circle = deckMutedStyle.Render("○")
+		text = deckMutedStyle.Render(text)
+	}
+
+	return circle, text
 }
 
 func formatCost(value float64) string {
@@ -1027,11 +1875,19 @@ func padLines(lines []string, width, height int) []string {
 }
 
 func padRight(value string, width int) string {
-	lineWidth := lipgloss.Width(value)
-	if lineWidth >= width {
+	if len(value) >= width {
 		return value
 	}
-	return value + strings.Repeat(" ", width-lineWidth)
+	return value + strings.Repeat(" ", width-len(value))
+}
+
+func padRightWithColor(coloredValue string, plainValue string, width int) string {
+	// Use lipgloss.Width to get the visual width (without ANSI codes)
+	visualWidth := lipgloss.Width(coloredValue)
+	if visualWidth >= width {
+		return coloredValue
+	}
+	return coloredValue + strings.Repeat(" ", width-visualWidth)
 }
 
 func joinColumns(left, right []string, gap int) []string {

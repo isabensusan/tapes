@@ -17,10 +17,20 @@ import (
 
 const blockTypeToolUse = "tool_use"
 
+// Querier is an interface for querying session data.
+// This allows for mock implementations in testing and sandboxes.
+type Querier interface {
+	Overview(ctx context.Context, filters Filters) (*Overview, error)
+	SessionDetail(ctx context.Context, sessionID string) (*SessionDetail, error)
+}
+
 type Query struct {
 	client  *ent.Client
 	pricing PricingTable
 }
+
+// Ensure Query implements Querier
+var _ Querier = (*Query)(nil)
 
 func NewQuery(ctx context.Context, dbPath string, pricing PricingTable) (*Query, func() error, error) {
 	driver, err := sqlite.NewDriver(ctx, dbPath)

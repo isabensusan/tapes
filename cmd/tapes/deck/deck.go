@@ -100,7 +100,7 @@ func (c *deckCommander) run(ctx context.Context) error {
 		return runDeckWeb(ctx, query, filters, c.port)
 	}
 
-	return runDeckTUI(ctx, query, filters)
+	return RunDeckTUI(ctx, query, filters)
 }
 
 func (c *deckCommander) parseFilters() (deck.Filters, error) {
