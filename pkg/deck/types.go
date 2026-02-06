@@ -88,6 +88,7 @@ type Filters struct {
 	Model   string
 	Status  string
 	Sort    string
+	SortDir string
 	Session string
 }
 

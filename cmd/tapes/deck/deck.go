@@ -39,6 +39,7 @@ type deckCommander struct {
 	from        string
 	to          string
 	sort        string
+	sortDir     string
 	model       string
 	status      string
 	session     string
@@ -65,6 +66,7 @@ func NewDeckCmd() *cobra.Command {
 	cmd.Flags().StringVar(&cmder.from, "from", "", "Start time (YYYY-MM-DD or RFC3339)")
 	cmd.Flags().StringVar(&cmder.to, "to", "", "End time (YYYY-MM-DD or RFC3339)")
 	cmd.Flags().StringVar(&cmder.sort, "sort", "cost", "Sort sessions by cost|time|tokens|duration")
+	cmd.Flags().StringVar(&cmder.sortDir, "sort-dir", "desc", "Sort direction asc|desc")
 	cmd.Flags().StringVar(&cmder.model, "model", "", "Filter by model")
 	cmd.Flags().StringVar(&cmder.status, "status", "", "Filter by status (completed|failed|abandoned)")
 	cmd.Flags().StringVar(&cmder.session, "session", "", "Drill into a specific session ID")
@@ -106,9 +108,14 @@ func (c *deckCommander) run(ctx context.Context) error {
 func (c *deckCommander) parseFilters() (deck.Filters, error) {
 	filters := deck.Filters{
 		Sort:    strings.ToLower(strings.TrimSpace(c.sort)),
+		SortDir: strings.ToLower(strings.TrimSpace(c.sortDir)),
 		Model:   strings.TrimSpace(c.model),
 		Status:  strings.TrimSpace(c.status),
 		Session: strings.TrimSpace(c.session),
+	}
+
+	if filters.SortDir == "" {
+		filters.SortDir = "desc"
 	}
 
 	if c.since != "" {

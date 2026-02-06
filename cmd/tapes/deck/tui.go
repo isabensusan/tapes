@@ -12,6 +12,7 @@ import (
 	"github.com/charmbracelet/bubbles/help"
 	"github.com/charmbracelet/bubbles/key"
 	bubbletea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/muesli/termenv"
 
@@ -31,8 +32,7 @@ type deckView int
 const (
 	viewOverview deckView = iota
 	viewSession
-	viewSortModal
-	viewFilterModal
+	viewModal
 )
 
 type timePeriod int
@@ -58,12 +58,20 @@ type deckModel struct {
 	messageSort   int
 	timePeriod    timePeriod
 	modalCursor   int
+	modalTab      modalTab
 	trackToggles  map[int]bool
 	replayActive  bool
 	replayOnLoad  bool
 	keys          deckKeyMap
 	help          help.Model
 }
+
+type modalTab int
+
+const (
+	modalSort modalTab = iota
+	modalFilter
+)
 
 var (
 	// Core color palette - modern, high-contrast design
@@ -108,6 +116,9 @@ var (
 	deckRoleAsstStyle   = lipgloss.NewStyle().Foreground(colorRed) // Assistant uses primary accent orange
 	deckModalBgStyle    = lipgloss.NewStyle().Background(colorPanelBg).Foreground(colorForeground).Padding(1, 2)
 	deckModalTitleStyle = lipgloss.NewStyle().Bold(true).Foreground(colorYellow).Padding(0, 1)
+	deckTabBoxStyle     = lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(colorDimmed).Padding(0, 1)
+	deckTabActiveStyle  = lipgloss.NewStyle().Bold(true).Foreground(colorForeground)
+	deckTabInactiveStyle = lipgloss.NewStyle().Foreground(colorBrightBlack)
 )
 
 // Model color schemes by provider (intensity indicates tier/usage)
@@ -145,6 +156,7 @@ var (
 
 var (
 	sortOrder        = []string{"cost", "time", "tokens", "duration"}
+	sortDirOptions   = []string{"asc", "desc"}
 	messageSortOrder = []string{"time", "tokens", "cost", "delta"}
 	statusFilters    = []string{"", deck.StatusCompleted, deck.StatusFailed, deck.StatusAbandoned}
 )
@@ -230,6 +242,13 @@ func newDeckModel(query deck.Querier, filters deck.Filters, overview *deck.Overv
 		toggles[i] = true
 	}
 
+	if filters.Sort == "" {
+		filters.Sort = "cost"
+	}
+	if filters.SortDir == "" {
+		filters.SortDir = "desc"
+	}
+
 	sortIndex := 0
 	for i, sortKey := range sortOrder {
 		if sortKey == filters.Sort {
@@ -264,6 +283,7 @@ func newDeckModel(query deck.Querier, filters deck.Filters, overview *deck.Overv
 		statusIndex:  statusIndex,
 		messageSort:  0,
 		timePeriod:   period,
+		modalTab:     modalSort,
 		keys:         defaultKeyMap(),
 		help:         help.New(),
 	}
@@ -326,12 +346,9 @@ func (m deckModel) View() string {
 		base = m.viewOverview()
 	case viewSession:
 		base = m.viewSession()
-	case viewSortModal:
+	case viewModal:
 		base = m.viewOverview()
-		return m.overlayModal(base, m.viewSortModal())
-	case viewFilterModal:
-		base = m.viewOverview()
-		return m.overlayModal(base, m.viewFilterModal())
+		return m.overlayModal(base, m.viewModal())
 	default:
 		base = m.viewOverview()
 	}
@@ -340,7 +357,7 @@ func (m deckModel) View() string {
 
 func (m deckModel) handleKey(msg bubbletea.KeyMsg) (bubbletea.Model, bubbletea.Cmd) {
 	// Handle modal views
-	if m.view == viewSortModal || m.view == viewFilterModal {
+	if m.view == viewModal {
 		return m.handleModalKey(msg)
 	}
 
@@ -362,7 +379,8 @@ func (m deckModel) handleKey(msg bubbletea.KeyMsg) (bubbletea.Model, bubbletea.C
 		}
 	case "s":
 		if m.view == viewOverview {
-			m.view = viewSortModal
+			m.view = viewModal
+			m.modalTab = modalSort
 			m.modalCursor = m.sortIndex
 			return m, nil
 		}
@@ -371,7 +389,8 @@ func (m deckModel) handleKey(msg bubbletea.KeyMsg) (bubbletea.Model, bubbletea.C
 		}
 	case "f":
 		if m.view == viewOverview {
-			m.view = viewFilterModal
+			m.view = viewModal
+			m.modalTab = modalFilter
 			m.modalCursor = m.statusIndex
 			return m, nil
 		}
@@ -414,27 +433,49 @@ func (m deckModel) handleModalKey(msg bubbletea.KeyMsg) (bubbletea.Model, bubble
 	case "esc", "h":
 		m.view = viewOverview
 		return m, nil
+	case "s":
+		m.modalTab = modalSort
+		m.modalCursor = m.sortIndex
+		return m, nil
+	case "f":
+		m.modalTab = modalFilter
+		m.modalCursor = m.statusIndex
+		return m, nil
+	case "left":
+		m.modalTab = modalSort
+		m.modalCursor = m.sortIndex
+		return m, nil
+	case "right":
+		m.modalTab = modalFilter
+		m.modalCursor = m.statusIndex
+		return m, nil
 	case "j", "down":
-		if m.view == viewSortModal {
-			m.modalCursor = (m.modalCursor + 1) % len(sortOrder)
-		} else if m.view == viewFilterModal {
+		if m.modalTab == modalSort {
+			m.modalCursor = (m.modalCursor + 1) % (len(sortOrder) + len(sortDirOptions))
+		} else if m.modalTab == modalFilter {
 			m.modalCursor = (m.modalCursor + 1) % len(statusFilters)
 		}
 		return m, nil
 	case "k", "up":
-		if m.view == viewSortModal {
-			m.modalCursor = (m.modalCursor - 1 + len(sortOrder)) % len(sortOrder)
-		} else if m.view == viewFilterModal {
+		if m.modalTab == modalSort {
+			m.modalCursor = (m.modalCursor - 1 + len(sortOrder) + len(sortDirOptions)) % (len(sortOrder) + len(sortDirOptions))
+		} else if m.modalTab == modalFilter {
 			m.modalCursor = (m.modalCursor - 1 + len(statusFilters)) % len(statusFilters)
 		}
 		return m, nil
 	case "enter", "l":
-		if m.view == viewSortModal {
-			m.sortIndex = m.modalCursor
-			m.filters.Sort = sortOrder[m.sortIndex]
-			m.view = viewOverview
+		if m.modalTab == modalSort {
+			if m.modalCursor < len(sortOrder) {
+				m.sortIndex = m.modalCursor
+				m.filters.Sort = sortOrder[m.sortIndex]
+			} else {
+				dirIndex := m.modalCursor - len(sortOrder)
+				if dirIndex >= 0 && dirIndex < len(sortDirOptions) {
+					m.filters.SortDir = sortDirOptions[dirIndex]
+				}
+			}
 			return m, loadOverviewCmd(m.query, m.filters)
-		} else if m.view == viewFilterModal {
+		} else if m.modalTab == modalFilter {
 			m.statusIndex = m.modalCursor
 			m.filters.Status = statusFilters[m.statusIndex]
 			m.view = viewOverview
@@ -915,6 +956,10 @@ func (m deckModel) viewSessionList() string {
 	if status == "" {
 		status = "all"
 	}
+	sortDir := m.filters.SortDir
+	if sortDir == "" {
+		sortDir = "desc"
+	}
 
 	// Action buttons
 	sortBtn := deckAccentStyle.Render("[s]") + " sort"
@@ -922,7 +967,7 @@ func (m deckModel) viewSessionList() string {
 	actions := "  " + sortBtn + "  " + filterBtn
 
 	lines := []string{
-		deckSectionStyle.Render(fmt.Sprintf("sessions (sort: %s, status: %s)", m.filters.Sort, status)) + actions,
+		deckSectionStyle.Render(fmt.Sprintf("sessions (sort: %s %s, status: %s)", m.filters.Sort, sortDir, status)) + actions,
 		renderRule(m.width),
 	}
 
@@ -1016,15 +1061,12 @@ func (m deckModel) viewSessionList() string {
 
 	// Render header with calculated widths and sort indicator
 	sortIndicator := ""
-	switch m.filters.Sort {
-	case "cost":
-		sortIndicator = " ↓"
-	case "time":
-		sortIndicator = " ↓"
-	case "tokens":
-		sortIndicator = " ↓"
-	case "duration":
-		sortIndicator = " ↓"
+	if m.filters.Sort != "" {
+		if strings.EqualFold(m.filters.SortDir, "asc") {
+			sortIndicator = " ↑"
+		} else {
+			sortIndicator = " ↓"
+		}
 	}
 
 	headerParts := []string{
@@ -1113,11 +1155,11 @@ func (m deckModel) viewSession() string {
 	remaining := max(screenHeight-usedLines, 10)
 
 	gap := 3
-	// Table takes 60% of width, detail pane takes 40%
-	tableWidth := max((m.width-gap)*3/5, 40)
+	// Table takes 3fr (75%), detail pane takes 1fr (25%)
+	tableWidth := max((m.width-gap)*3/4, 40)
 	detailWidth := m.width - gap - tableWidth
-	if detailWidth < 30 {
-		detailWidth = 30
+	if detailWidth < 25 {
+		detailWidth = 25
 		tableWidth = m.width - gap - detailWidth
 	}
 
@@ -1312,72 +1354,112 @@ func (m deckModel) viewSessionFooter() string {
 	return deckMutedStyle.Render(m.help.View(m.keys))
 }
 
-func (m deckModel) viewSortModal() string {
+func (m deckModel) viewModal() string {
+	sortLabel := "Sort " + deckMutedStyle.Render("s")
+	filterLabel := "Filter " + deckMutedStyle.Render("f")
+
+	sortTab := deckTabActiveStyle.Render(sortLabel)
+	filterTab := deckTabInactiveStyle.Render(filterLabel)
+	if m.modalTab == modalFilter {
+		sortTab = deckTabInactiveStyle.Render(sortLabel)
+		filterTab = deckTabActiveStyle.Render(filterLabel)
+	}
+
+	tabSwitcher := deckTabBoxStyle.Render(sortTab + "  " + filterTab)
+
+	bodyLines := []string{}
+	if m.modalTab == modalSort {
+		sortLabels := map[string]string{
+			"cost":     "Total Cost",
+			"time":     "End Time",
+			"tokens":   "Total Tokens",
+			"duration": "Duration",
+		}
+
+		for i, sortKey := range sortOrder {
+			label := sortLabels[sortKey]
+			if label == "" {
+				label = sortKey
+			}
+
+			cursor := "  "
+			if i == m.modalCursor {
+				cursor = "> "
+				label = deckHighlightStyle.Render(label)
+			} else if i == m.sortIndex {
+				label = deckAccentStyle.Render(label)
+			}
+
+			bodyLines = append(bodyLines, cursor+label)
+		}
+
+		bodyLines = append(bodyLines, "", deckMutedStyle.Render("Order"))
+
+		orderLabels := map[string]string{
+			"asc":  "Order: Ascending",
+			"desc": "Order: Descending",
+		}
+		for i, dir := range sortDirOptions {
+			label := orderLabels[dir]
+			if label == "" {
+				label = dir
+			}
+
+			cursor := "  "
+			rowIndex := len(sortOrder) + i
+			if rowIndex == m.modalCursor {
+				cursor = "> "
+				label = deckHighlightStyle.Render(label)
+			} else if strings.EqualFold(m.filters.SortDir, dir) {
+				label = deckAccentStyle.Render(label)
+			}
+
+			bodyLines = append(bodyLines, cursor+label)
+		}
+	} else {
+		filterLabels := map[string]string{
+			"":                   "All Sessions",
+			deck.StatusCompleted: "Completed",
+			deck.StatusFailed:    "Failed",
+			deck.StatusAbandoned: "Abandoned",
+		}
+
+		for i, status := range statusFilters {
+			label := filterLabels[status]
+			if label == "" {
+				label = "Unknown"
+			}
+
+			cursor := "  "
+			if i == m.modalCursor {
+				cursor = "> "
+				label = deckHighlightStyle.Render(label)
+			} else if i == m.statusIndex {
+				label = deckAccentStyle.Render(label)
+			}
+
+			bodyLines = append(bodyLines, cursor+label)
+		}
+	}
+
+	helpLine := deckMutedStyle.Render("↑↓ navigate • enter select • ←/→ tab • s sort • f filter • esc cancel")
+
+	maxWidth := ansi.StringWidth(tabSwitcher)
+	for _, line := range bodyLines {
+		if width := ansi.StringWidth(line); width > maxWidth {
+			maxWidth = width
+		}
+	}
+	if width := ansi.StringWidth(helpLine); width > maxWidth {
+		maxWidth = width
+	}
+
 	lines := []string{
-		deckModalTitleStyle.Render("SORT BY"),
+		lipgloss.PlaceHorizontal(maxWidth, lipgloss.Center, tabSwitcher),
 		"",
 	}
-
-	sortLabels := map[string]string{
-		"cost":     "Total Cost",
-		"time":     "End Time",
-		"tokens":   "Total Tokens",
-		"duration": "Duration",
-	}
-
-	for i, sortKey := range sortOrder {
-		label := sortLabels[sortKey]
-		if label == "" {
-			label = sortKey
-		}
-
-		cursor := "  "
-		if i == m.modalCursor {
-			cursor = "> "
-			label = deckHighlightStyle.Render(label)
-		} else if i == m.sortIndex {
-			label = deckAccentStyle.Render(label)
-		}
-
-		lines = append(lines, cursor+label)
-	}
-
-	lines = append(lines, "", deckMutedStyle.Render("↑↓ navigate • enter select • esc cancel"))
-
-	return deckModalBgStyle.Render(strings.Join(lines, "\n"))
-}
-
-func (m deckModel) viewFilterModal() string {
-	lines := []string{
-		deckModalTitleStyle.Render("FILTER BY STATUS"),
-		"",
-	}
-
-	filterLabels := map[string]string{
-		"":                    "All Sessions",
-		deck.StatusCompleted:  "Completed",
-		deck.StatusFailed:     "Failed",
-		deck.StatusAbandoned:  "Abandoned",
-	}
-
-	for i, status := range statusFilters {
-		label := filterLabels[status]
-		if label == "" {
-			label = "Unknown"
-		}
-
-		cursor := "  "
-		if i == m.modalCursor {
-			cursor = "> "
-			label = deckHighlightStyle.Render(label)
-		} else if i == m.statusIndex {
-			label = deckAccentStyle.Render(label)
-		}
-
-		lines = append(lines, cursor+label)
-	}
-
-	lines = append(lines, "", deckMutedStyle.Render("↑↓ navigate • enter select • esc cancel"))
+	lines = append(lines, bodyLines...)
+	lines = append(lines, "", helpLine)
 
 	return deckModalBgStyle.Render(strings.Join(lines, "\n"))
 }
@@ -1387,7 +1469,12 @@ func (m deckModel) overlayModal(base, modal string) string {
 	modalLines := strings.Split(modal, "\n")
 
 	// Center the modal
-	modalWidth := lipgloss.Width(modalLines[0])
+	modalWidth := 0
+	for _, line := range modalLines {
+		if width := ansi.StringWidth(line); width > modalWidth {
+			modalWidth = width
+		}
+	}
 	modalHeight := len(modalLines)
 
 	startY := max((m.height-modalHeight)/2, 2)
@@ -1398,39 +1485,34 @@ func (m deckModel) overlayModal(base, modal string) string {
 		y := startY + i
 		if y >= 0 && y < len(baseLines) {
 			baseLine := baseLines[y]
-			baseWidth := lipgloss.Width(baseLine)
-
-			if startX < baseWidth {
-				// Calculate how much of the modal to show
-				before := ""
-				after := ""
-
-				// Get portion before modal
-				if startX > 0 {
-					beforeWidth := 0
-					for _, r := range baseLine {
-						if beforeWidth >= startX {
-							break
-						}
-						before += string(r)
-						beforeWidth++
-					}
-				}
-
-				// Get portion after modal
-				afterStart := startX + lipgloss.Width(modalLine)
-				if afterStart < baseWidth {
-					currentWidth := 0
-					for _, r := range baseLine {
-						if currentWidth >= afterStart {
-							after += string(r)
-						}
-						currentWidth++
-					}
-				}
-
-				baseLines[y] = before + modalLine + after
+			baseWidth := ansi.StringWidth(baseLine)
+			if m.width > 0 && baseWidth < m.width {
+				baseLine += strings.Repeat(" ", m.width-baseWidth)
+				baseWidth = m.width
 			}
+
+			if startX >= baseWidth {
+				continue
+			}
+
+			available := baseWidth - startX
+			if available <= 0 {
+				continue
+			}
+
+			line := modalLine
+			if ansi.StringWidth(line) > available {
+				line = ansi.Truncate(line, available, "")
+			}
+
+			before := ansi.Cut(baseLine, 0, startX)
+			afterStart := startX + ansi.StringWidth(line)
+			after := ""
+			if afterStart < baseWidth {
+				after = ansi.Cut(baseLine, afterStart, baseWidth)
+			}
+
+			baseLines[y] = before + line + after
 		}
 	}
 
@@ -2006,6 +2088,11 @@ func (m deckModel) buildWaveform(messages []deck.SessionMessage) []string {
 	lines = append(lines, toolLine)
 	lines = append(lines, numberLine)
 
+	// Add full-width x-axis line (light gray)
+	xAxisStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("#3A3A3A"))
+	xAxis := xAxisStyle.Render(strings.Repeat("─", availWidth))
+	lines = append(lines, xAxis)
+
 	// Legend
 	legend := fmt.Sprintf("    %s user  %s assistant  %s tools  %s current",
 		deckRoleUserStyle.Render("▇"),
@@ -2181,11 +2268,26 @@ func (m deckModel) renderConversationTable(width, height int) []string {
 func (m deckModel) renderMessageDetailPane(width, height int) []string {
 	lines := []string{}
 
-	header := deckSectionStyle.Render("message detail")
-	lines = append(lines, header)
+	// Ensure minimum width for box
+	boxWidth := max(width-2, 20) // Account for borders
+
+	// Box title with overlapping header
+	title := " message detail "
+	titleLen := len(title)
+	leftDash := max(0, (boxWidth-titleLen)/2)
+	rightDash := max(0, boxWidth-titleLen-leftDash)
+	topBorder := deckDimStyle.Render("┌"+strings.Repeat("─", leftDash)) +
+		deckMutedStyle.Render(title) +
+		deckDimStyle.Render(strings.Repeat("─", rightDash)+"┐")
+	lines = append(lines, topBorder)
 
 	if m.detail == nil || len(m.detail.Messages) == 0 {
-		lines = append(lines, deckMutedStyle.Render("no message"))
+		emptyLine := deckDimStyle.Render("│") +
+			padRight(" no message", boxWidth) +
+			deckDimStyle.Render("│")
+		lines = append(lines, emptyLine)
+		bottomBorder := deckDimStyle.Render("└" + strings.Repeat("─", boxWidth) + "┘")
+		lines = append(lines, bottomBorder)
 		return padLines(lines, width, height)
 	}
 
@@ -2195,11 +2297,17 @@ func (m deckModel) renderMessageDetailPane(width, height int) []string {
 
 	messages := m.sortedMessages()
 	if len(messages) == 0 {
-		lines = append(lines, deckMutedStyle.Render("no message"))
+		emptyLine := deckDimStyle.Render("│") +
+			padRight(" no message", boxWidth) +
+			deckDimStyle.Render("│")
+		lines = append(lines, emptyLine)
+		bottomBorder := deckDimStyle.Render("└" + strings.Repeat("─", boxWidth) + "┘")
+		lines = append(lines, bottomBorder)
 		return padLines(lines, width, height)
 	}
 
 	msg := messages[m.messageCursor]
+	contentLines := []string{}
 
 	// Role
 	roleLabel := "User"
@@ -2208,58 +2316,88 @@ func (m deckModel) renderMessageDetailPane(width, height int) []string {
 		roleLabel = "Assistant"
 		roleStyle = deckRoleAsstStyle
 	}
-	lines = append(lines, deckMutedStyle.Render("Role: ")+roleStyle.Render(roleLabel))
+	contentLines = append(contentLines, deckMutedStyle.Render("Role: ")+roleStyle.Render(roleLabel))
 
 	// Time and delta
 	timeInfo := fmt.Sprintf("Time: %s", msg.Timestamp.Format("15:04:05"))
 	if msg.Delta > 0 {
 		timeInfo += fmt.Sprintf("  (+%s)", formatDuration(msg.Delta))
 	}
-	lines = append(lines, timeInfo)
-	lines = append(lines, "")
+	contentLines = append(contentLines, timeInfo)
+	contentLines = append(contentLines, "")
 
 	// Token breakdown
-	lines = append(lines, deckMutedStyle.Render("Tokens:"))
-	lines = append(lines, fmt.Sprintf("  Input:  %s", formatTokensDetail(msg.InputTokens)))
-	lines = append(lines, fmt.Sprintf("  Output: %s", formatTokensDetail(msg.OutputTokens)))
-	lines = append(lines, fmt.Sprintf("  Total:  %s", formatTokensDetail(msg.TotalTokens)))
-	lines = append(lines, "")
+	contentLines = append(contentLines, deckMutedStyle.Render("Tokens:"))
+	contentLines = append(contentLines, fmt.Sprintf("  Input:  %s", formatTokensDetail(msg.InputTokens)))
+	contentLines = append(contentLines, fmt.Sprintf("  Output: %s", formatTokensDetail(msg.OutputTokens)))
+	contentLines = append(contentLines, fmt.Sprintf("  Total:  %s", formatTokensDetail(msg.TotalTokens)))
+	contentLines = append(contentLines, "")
 
 	// Cost breakdown
-	lines = append(lines, deckMutedStyle.Render("Cost:"))
-	lines = append(lines, fmt.Sprintf("  Input:  %s", formatCost(msg.InputCost)))
-	lines = append(lines, fmt.Sprintf("  Output: %s", formatCost(msg.OutputCost)))
-	lines = append(lines, fmt.Sprintf("  Total:  %s", deckAccentStyle.Render(formatCost(msg.TotalCost))))
-	lines = append(lines, "")
+	contentLines = append(contentLines, deckMutedStyle.Render("Cost:"))
+	contentLines = append(contentLines, fmt.Sprintf("  Input:  %s", formatCost(msg.InputCost)))
+	contentLines = append(contentLines, fmt.Sprintf("  Output: %s", formatCost(msg.OutputCost)))
+	contentLines = append(contentLines, fmt.Sprintf("  Total:  %s", deckAccentStyle.Render(formatCost(msg.TotalCost))))
+	contentLines = append(contentLines, "")
 
 	// Tools
 	if len(msg.ToolCalls) > 0 {
-		lines = append(lines, deckMutedStyle.Render("Tools:"))
-		toolsList := lipgloss.NewStyle().Foreground(colorYellow).Render(strings.Join(msg.ToolCalls, ", "))
-		wrappedTools := wrapText(toolsList, max(20, width-4))
+		contentLines = append(contentLines, deckMutedStyle.Render("Tools:"))
+		toolsList := strings.Join(msg.ToolCalls, ", ")
+		wrappedTools := wrapText(toolsList, max(20, boxWidth-4))
 		for _, line := range wrappedTools {
-			lines = append(lines, "  "+line)
+			contentLines = append(contentLines, "  "+lipgloss.NewStyle().Foreground(colorYellow).Render(line))
 		}
-		lines = append(lines, "")
+		contentLines = append(contentLines, "")
 	}
 
 	// Message preview
 	text := strings.TrimSpace(msg.Text)
 	if text != "" {
-		lines = append(lines, deckMutedStyle.Render("Message:"))
-		wrappedText := wrapText(text, max(20, width-2))
+		contentLines = append(contentLines, deckMutedStyle.Render("Message:"))
+		wrappedText := wrapText(text, max(20, boxWidth-4))
 		// Show first few lines of message
-		maxPreview := max(height-len(lines)-2, 3)
+		maxPreview := max(height-len(contentLines)-4, 3)
 		for i, line := range wrappedText {
 			if i >= maxPreview {
-				lines = append(lines, deckMutedStyle.Render("  ..."))
+				contentLines = append(contentLines, deckMutedStyle.Render("  ..."))
 				break
 			}
-			lines = append(lines, line)
+			contentLines = append(contentLines, "  "+line)
 		}
 	}
 
-	return padLines(lines, width, height)
+	// Wrap each content line in box borders
+	maxContentWidth := boxWidth - 2 // Account for 1 space padding on each side
+	for _, contentLine := range contentLines {
+		visualWidth := lipgloss.Width(contentLine)
+
+		// Truncate if too long
+		if visualWidth > maxContentWidth {
+			// Simple truncation - just cut to fit and add ellipsis
+			contentLine = truncateString(contentLine, maxContentWidth-3) + "..."
+			visualWidth = lipgloss.Width(contentLine)
+		}
+
+		padding := ""
+		if visualWidth < maxContentWidth {
+			padding = strings.Repeat(" ", maxContentWidth-visualWidth)
+		}
+		boxedLine := deckDimStyle.Render("│") + " " + contentLine + padding + " " + deckDimStyle.Render("│")
+		lines = append(lines, boxedLine)
+	}
+
+	// Fill remaining space with empty boxed lines
+	for len(lines) < height-1 {
+		emptyLine := deckDimStyle.Render("│") + strings.Repeat(" ", boxWidth) + deckDimStyle.Render("│")
+		lines = append(lines, emptyLine)
+	}
+
+	// Bottom border
+	bottomBorder := deckDimStyle.Render("└" + strings.Repeat("─", boxWidth) + "┘")
+	lines = append(lines, bottomBorder)
+
+	return lines
 }
 
 func formatTokensCompact(tokens int64) string {
@@ -2642,4 +2780,27 @@ func wrapText(text string, width int) []string {
 		lines = append(lines, current)
 	}
 	return lines
+}
+
+// truncateString truncates a string to fit within the specified width,
+// accounting for ANSI styling codes using lipgloss.Width
+func truncateString(text string, width int) string {
+	if width <= 0 {
+		return ""
+	}
+	if lipgloss.Width(text) <= width {
+		return text
+	}
+
+	// Iterate through runes and build result until we hit width limit
+	runes := []rune(text)
+	result := ""
+	for _, r := range runes {
+		test := result + string(r)
+		if lipgloss.Width(test) > width {
+			break
+		}
+		result = test
+	}
+	return result
 }
