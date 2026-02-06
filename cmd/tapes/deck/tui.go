@@ -1172,8 +1172,8 @@ func (m deckModel) viewSession() string {
 	remaining := max(screenHeight-usedLines, 10)
 
 	gap := 3
-	// Table takes 3fr (75%), detail pane takes 1fr (25%)
-	tableWidth := max((m.width-gap)*3/4, 40)
+	// Table takes 50%, detail pane takes 50%
+	tableWidth := max((m.width-gap)/2, 40)
 	detailWidth := m.width - gap - tableWidth
 	if detailWidth < 25 {
 		detailWidth = 25
