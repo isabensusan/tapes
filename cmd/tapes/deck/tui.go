@@ -69,7 +69,7 @@ var (
 	// Core color palette - modern, high-contrast design
 	colorBackground  = lipgloss.Color("#1A1A1B") // Obsidian - main background
 	colorForeground  = lipgloss.Color("#E6E4D9") // BoneParchment - primary text
-	colorRed         = lipgloss.Color("#D95433") // Alert Orange
+	colorRed         = lipgloss.Color("#FF6B4A") // Vibrant Orange - primary accent
 	colorGreen       = lipgloss.Color("#4DA667") // Forest Green
 	colorYellow      = lipgloss.Color("#F2B84B") // Caution Gold
 	colorBlue        = lipgloss.Color("#4EB1E9") // Electric Cyan
@@ -82,10 +82,19 @@ var (
 	colorHighlightBg = lipgloss.Color("#252526") // Subtle highlight background
 	colorPanelBg     = lipgloss.Color("#212122") // Panel background (slightly lighter than main)
 
+	// Orange gradient for cost visualization (light to bright)
+	costOrangeGradient = []string{
+		"#8B4A3A", // Very light/dim orange (cheapest)
+		"#B5593D", // Light orange
+		"#D96840", // Medium orange
+		"#FF6B4A", // Base vibrant orange
+		"#FF8A6D", // Bright orange (most expensive)
+	}
+
 	// UI element styles using the palette
 	deckTitleStyle      = lipgloss.NewStyle().Bold(true).Foreground(colorYellow)
 	deckMutedStyle      = lipgloss.NewStyle().Foreground(colorBrightBlack)
-	deckAccentStyle     = lipgloss.NewStyle().Foreground(colorMagenta)
+	deckAccentStyle     = lipgloss.NewStyle().Foreground(colorRed) // Primary accent is now orange
 	deckDimStyle        = lipgloss.NewStyle().Foreground(colorDimmed)
 	deckSectionStyle    = lipgloss.NewStyle().Bold(true).Foreground(colorForeground)
 	deckDividerStyle    = lipgloss.NewStyle().Foreground(colorDimmed)
@@ -96,7 +105,7 @@ var (
 	deckStatusFailStyle = lipgloss.NewStyle().Foreground(colorRed)
 	deckStatusWarnStyle = lipgloss.NewStyle().Foreground(colorYellow)
 	deckRoleUserStyle   = lipgloss.NewStyle().Foreground(colorBlue)
-	deckRoleAsstStyle   = lipgloss.NewStyle().Foreground(colorMagenta)
+	deckRoleAsstStyle   = lipgloss.NewStyle().Foreground(colorRed) // Assistant uses primary accent orange
 	deckModalBgStyle    = lipgloss.NewStyle().Background(colorPanelBg).Foreground(colorForeground).Padding(1, 2)
 	deckModalTitleStyle = lipgloss.NewStyle().Bold(true).Foreground(colorYellow).Padding(0, 1)
 )
@@ -880,7 +889,7 @@ func getModelColor(model string) string {
 		}
 	}
 
-	return "#BA8161" // Default magenta
+	return "#FF6B4A" // Default to vibrant orange
 }
 
 func countByStatusInStats(stats deckOverviewStats, status string) int {
@@ -924,6 +933,7 @@ func (m deckModel) viewSessionList() string {
 		modelColored  string
 		dur           string
 		tokens        string
+		barbell       string // Cost-weighted barbell visualization
 		costInd       string
 		cost          string
 		tools         string
@@ -939,6 +949,7 @@ func (m deckModel) viewSessionList() string {
 	maxModelW := len("model")
 	maxDurW := len("dur")
 	maxTokensW := len("tokens")
+	maxBarbellW := 7 // Fixed width for barbell (e.g., "⬤──—●")
 	maxCostIndW := 0 // Calculate from actual data
 	maxCostW := len("cost")
 	maxToolsW := len("tools")
@@ -954,6 +965,7 @@ func (m deckModel) viewSessionList() string {
 		rows[i].modelColored = colorizeModel(session.Model)
 		rows[i].dur = formatDuration(session.Duration)
 		rows[i].tokens = formatTokens(session.InputTokens + session.OutputTokens)
+		rows[i].barbell = renderCostWeightedBarbell(session.InputTokens, session.OutputTokens, session.InputCost, session.OutputCost, m.overview.Sessions)
 		rows[i].costInd = formatCostIndicator(session.TotalCost, m.overview.Sessions)
 		rows[i].cost = formatCost(session.TotalCost)
 		rows[i].tools = strconv.Itoa(session.ToolCalls)
@@ -993,8 +1005,8 @@ func (m deckModel) viewSessionList() string {
 	}
 
 	// Calculate total width used by fixed columns (excluding label)
-	// Format: "  " + rowNum + " " + label + "  " + model + "  " + dur + "  " + tokens + "  " + costInd + " " + cost + "  " + tools + "  " + msgs + "  " + status
-	fixedWidth := 2 + 1 + 1 + 2 + maxModelW + 2 + maxDurW + 2 + maxTokensW + 2 + maxCostIndW + 1 + maxCostW + 2 + maxToolsW + 2 + maxMsgsW + 2 + 1 + maxStatusW
+	// Format: "  " + rowNum + " " + label + "  " + model + "  " + dur + "  " + tokens + "  " + barbell + "  " + costInd + " " + cost + "  " + tools + "  " + msgs + "  " + status
+	fixedWidth := 2 + 1 + 1 + 2 + maxModelW + 2 + maxDurW + 2 + maxTokensW + 2 + maxBarbellW + 2 + maxCostIndW + 1 + maxCostW + 2 + maxToolsW + 2 + maxMsgsW + 2 + 1 + maxStatusW
 
 	// Expand label column to use remaining width
 	availableLabelWidth := m.width - fixedWidth
@@ -1020,6 +1032,7 @@ func (m deckModel) viewSessionList() string {
 		padRight("model", maxModelW),
 		padRight("dur", maxDurW),
 		padRight("tokens", maxTokensW),
+		padRight("visual", maxBarbellW), // Barbell visualization column
 		padRight("cost"+func() string {
 			if m.filters.Sort == "cost" {
 				return sortIndicator
@@ -1039,12 +1052,14 @@ func (m deckModel) viewSessionList() string {
 		// Build row with proper padding
 		// Pad cost indicator to ensure alignment
 		costIndPadded := padRightWithColor(rows[i].costInd, "", maxCostIndW)
+		barbellPadded := padRightWithColor(rows[i].barbell, "", maxBarbellW)
 
 		parts := []string{
 			rowNum + " " + padRight(rows[i].label, maxLabelW),
 			padRightWithColor(rows[i].modelColored, rows[i].model, maxModelW),
 			padRight(rows[i].dur, maxDurW),
 			padRight(rows[i].tokens, maxTokensW),
+			barbellPadded, // Cost-weighted barbell visualization
 			costIndPadded + " " + padRight(rows[i].cost, maxCostW),
 			padRight(rows[i].tools, maxToolsW),
 			padRight(rows[i].msgs, maxMsgsW),
@@ -1071,75 +1086,221 @@ func (m deckModel) viewSession() string {
 		return deckMutedStyle.Render("no session selected")
 	}
 
+	// Breadcrumb navigation: tapes > session-name
 	statusStyle := statusStyleFor(m.detail.Summary.Status)
 	statusDot := statusStyle.Render("●")
-	headerLeft := deckTitleStyle.Render("⏏ tapes deck › " + m.detail.Summary.Label)
+	breadcrumb := deckAccentStyle.Render("tapes") + deckMutedStyle.Render(" > ") + deckTitleStyle.Render(m.detail.Summary.Label)
 	headerRight := deckMutedStyle.Render(fmt.Sprintf("%s · %s %s", m.detail.Summary.ID, statusDot, m.detail.Summary.Status))
-	header := renderHeaderLine(m.width, headerLeft, headerRight)
-	lines := make([]string, 0, 20)
+	header := renderHeaderLine(m.width, breadcrumb, headerRight)
+	lines := make([]string, 0, 30)
 	lines = append(lines, header, renderRule(m.width), "")
 
-	lines = append(lines, deckSectionStyle.Render("session"), renderRule(m.width))
-	lines = append(lines, deckMutedStyle.Render("MODEL           DURATION        INPUT COST      OUTPUT COST     TOTAL"))
-	lines = append(lines, fmt.Sprintf("%-15s %-15s %-14s %-14s %s",
-		truncateText(m.detail.Summary.Model, 15),
-		formatDuration(m.detail.Summary.Duration),
-		formatCost(m.detail.Summary.InputCost),
-		formatCost(m.detail.Summary.OutputCost),
-		formatCost(m.detail.Summary.TotalCost),
-	))
+	// 1. METRICS SECTION
+	lines = append(lines, m.renderSessionMetrics()...)
+	lines = append(lines, "", renderRule(m.width), "")
 
-	lines = append(lines, deckMutedStyle.Render(fmt.Sprintf("%-15s %-15s %-14s %-14s",
-		"",
-		"",
-		formatTokens(m.detail.Summary.InputTokens)+" tokens",
-		formatTokens(m.detail.Summary.OutputTokens)+" tokens",
-	)))
+	// 2. CONVERSATION TIMELINE (waveform visualization)
+	lines = append(lines, m.renderConversationTimeline()...)
+	lines = append(lines, "", renderRule(m.width), "")
 
-	inputRate, outputRate := costPerMTok(m.detail.Summary.InputCost, m.detail.Summary.InputTokens), costPerMTok(m.detail.Summary.OutputCost, m.detail.Summary.OutputTokens)
-	lines = append(lines, deckMutedStyle.Render(fmt.Sprintf("%-15s %-15s $%.2f/$%.2f MTok",
-		"",
-		"",
-		inputRate,
-		outputRate,
-	)))
-
-	inputPercent, outputPercent := splitPercent(m.detail.Summary.InputCost, m.detail.Summary.OutputCost)
-	lines = append(lines, "")
-	lines = append(lines, renderSplitBar("input", inputPercent, 26))
-	lines = append(lines, renderSplitBar("output", outputPercent, 26))
-
-	costPerMessage := safeDivide(m.detail.Summary.TotalCost, float64(max(1, m.detail.Summary.MessageCount)))
-	costPerMinute := costPerMinute(m.detail.Summary.TotalCost, m.detail.Summary.Duration)
-	toolsPerTurn := float64(m.detail.Summary.ToolCalls) / float64(max(1, m.detail.Summary.MessageCount))
-	lines = append(lines, "")
-	lines = append(lines, deckMutedStyle.Render(fmt.Sprintf("cost/message: %s    cost/minute: %s    tools/turn: %.1f",
-		formatCost(costPerMessage),
-		formatCost(costPerMinute),
-		toolsPerTurn,
-	)))
-
+	// 3 & 4. CONVERSATION TABLE + MESSAGE DETAIL (side by side)
 	screenHeight := m.height
 	if screenHeight <= 0 {
 		screenHeight = 40
 	}
 	footerHeight := 2
-	remaining := max(screenHeight-len(lines)-footerHeight, 8)
+	usedLines := len(lines) + footerHeight
+	remaining := max(screenHeight-usedLines, 10)
+
 	gap := 3
-	leftWidth := max((m.width-gap)*2/3, 30)
-	rightWidth := m.width - gap - leftWidth
-	if rightWidth < 24 {
-		rightWidth = 24
-		leftWidth = m.width - gap - rightWidth
+	// Table takes 60% of width, detail pane takes 40%
+	tableWidth := max((m.width-gap)*3/5, 40)
+	detailWidth := m.width - gap - tableWidth
+	if detailWidth < 30 {
+		detailWidth = 30
+		tableWidth = m.width - gap - detailWidth
 	}
 
-	leftBlock := m.renderTimelineBlock(leftWidth, remaining)
-	rightBlock := m.renderDetailBlock(rightWidth, remaining)
-	lines = append(lines, joinColumns(leftBlock, rightBlock, gap)...)
+	tableBlock := m.renderConversationTable(tableWidth, remaining)
+	detailBlock := m.renderMessageDetailPane(detailWidth, remaining)
+	lines = append(lines, joinColumns(tableBlock, detailBlock, gap)...)
 
 	lines = append(lines, "", m.viewSessionFooter())
 
 	return strings.Join(lines, "\n")
+}
+
+func (m deckModel) renderSessionMetrics() []string {
+	lines := []string{}
+
+	// Calculate averages from overview for comparisons
+	var avgCost, avgDuration, avgTokens, avgToolCalls float64
+	if m.overview != nil && len(m.overview.Sessions) > 0 {
+		var totalCost, totalDuration float64
+		var totalTokens, totalToolCalls int64
+		for _, s := range m.overview.Sessions {
+			totalCost += s.TotalCost
+			totalDuration += float64(s.Duration)
+			totalTokens += s.InputTokens + s.OutputTokens
+			totalToolCalls += int64(s.ToolCalls)
+		}
+		count := float64(len(m.overview.Sessions))
+		avgCost = totalCost / count
+		avgDuration = totalDuration / count
+		avgTokens = float64(totalTokens) / count
+		avgToolCalls = float64(totalToolCalls) / count
+	}
+
+	// Calculate this session's values
+	thisCost := m.detail.Summary.TotalCost
+	thisDuration := float64(m.detail.Summary.Duration)
+	thisTokens := float64(m.detail.Summary.InputTokens + m.detail.Summary.OutputTokens)
+	thisToolCalls := float64(m.detail.Summary.ToolCalls)
+	toolsPerTurn := thisToolCalls / float64(max(1, m.detail.Summary.MessageCount))
+
+	// Prepare metric data (matching overview page style)
+	type metricData struct {
+		label      string
+		value      string
+		change     string
+		changeIcon string
+		isPositive bool
+		secondary  string
+	}
+
+	metrics := []metricData{
+		{
+			label:     "TOTAL COST",
+			value:     formatCost(thisCost),
+			secondary: formatCost(avgCost) + " avg",
+		},
+		{
+			label:     "TOKENS USED",
+			value:     fmt.Sprintf("%s in / %s out", formatTokens(m.detail.Summary.InputTokens), formatTokens(m.detail.Summary.OutputTokens)),
+			secondary: formatTokens(int64(avgTokens)) + " avg",
+		},
+		{
+			label:     "AGENT TIME",
+			value:     formatDuration(m.detail.Summary.Duration),
+			secondary: formatDuration(time.Duration(avgDuration)) + " avg",
+		},
+		{
+			label:     "TOOL CALLS",
+			value:     strconv.Itoa(m.detail.Summary.ToolCalls),
+			secondary: fmt.Sprintf("%.1f tools/turn", toolsPerTurn),
+		},
+	}
+
+	// Add comparison data if we have overview stats
+	if m.overview != nil && len(m.overview.Sessions) > 0 {
+		// Cost comparison
+		if avgCost > 0 {
+			change := ((thisCost - avgCost) / avgCost) * 100
+			metrics[0].change = fmt.Sprintf("%.1f%% vs avg", abs(change))
+			metrics[0].changeIcon = changeArrow(change)
+			metrics[0].isPositive = change < 0 // Lower cost is better
+		}
+
+		// Tokens comparison
+		if avgTokens > 0 {
+			change := ((thisTokens - avgTokens) / avgTokens) * 100
+			metrics[1].change = fmt.Sprintf("%.1f%% vs avg", abs(change))
+			metrics[1].changeIcon = changeArrow(change)
+			metrics[1].isPositive = change > 0 // More tokens = more work
+		}
+
+		// Duration comparison
+		if avgDuration > 0 {
+			change := ((thisDuration - avgDuration) / avgDuration) * 100
+			metrics[2].change = fmt.Sprintf("%.1f%% vs avg", abs(change))
+			metrics[2].changeIcon = changeArrow(change)
+			metrics[2].isPositive = change > 0 // More time = more work
+		}
+
+		// Tool calls comparison
+		if avgToolCalls > 0 {
+			change := ((thisToolCalls - avgToolCalls) / avgToolCalls) * 100
+			metrics[3].change = fmt.Sprintf("%.1f%% vs avg", abs(change))
+			metrics[3].changeIcon = changeArrow(change)
+			metrics[3].isPositive = change > 0 // More tools = more work
+		}
+	}
+
+	// Render metrics in grid layout (matching overview page)
+	cols := len(metrics)
+	lineWidth := m.width
+	if lineWidth <= 0 {
+		lineWidth = 80
+	}
+
+	spaceWidth := (cols - 1) * 3
+	colWidth := max((lineWidth-spaceWidth)/cols, 16)
+
+	labelStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("#8A8079")).Bold(true)
+	highlightValueStyle := lipgloss.NewStyle().Foreground(colorForeground).Bold(true)
+	dimSeparator := deckDimStyle.Render(" │ ")
+
+	// Labels
+	labels := make([]string, 0, cols)
+	for i, metric := range metrics {
+		labels = append(labels, labelStyle.Render(fitCell(metric.label, colWidth)))
+		if i < cols-1 {
+			labels = append(labels, dimSeparator)
+		}
+	}
+	lines = append(lines, strings.Join(labels, ""))
+
+	// Values
+	values := make([]string, 0, cols)
+	for i, metric := range metrics {
+		values = append(values, highlightValueStyle.Render(fitCell(metric.value, colWidth)))
+		if i < cols-1 {
+			values = append(values, dimSeparator)
+		}
+	}
+	lines = append(lines, strings.Join(values, ""))
+
+	// Comparisons
+	if m.overview != nil && len(m.overview.Sessions) > 0 {
+		lightGrayStyle := lipgloss.NewStyle().Foreground(colorBrightBlack)
+		comparisons := make([]string, 0, cols)
+		for i, metric := range metrics {
+			if metric.change != "" {
+				var arrowStyle lipgloss.Style
+				if metric.isPositive {
+					arrowStyle = deckStatusOKStyle
+				} else {
+					arrowStyle = deckStatusFailStyle
+				}
+				comp := arrowStyle.Render(metric.changeIcon) + " " + lightGrayStyle.Render(metric.change)
+				comparisons = append(comparisons, fitCell(comp, colWidth))
+			} else {
+				comparisons = append(comparisons, deckMutedStyle.Render(fitCell("—", colWidth)))
+			}
+			if i < cols-1 {
+				comparisons = append(comparisons, dimSeparator)
+			}
+		}
+		lines = append(lines, strings.Join(comparisons, ""))
+	}
+
+	// Secondary info (averages)
+	secondaryInfo := make([]string, 0, cols)
+	for i, metric := range metrics {
+		secondaryInfo = append(secondaryInfo, deckMutedStyle.Render(fitCell(metric.secondary, colWidth)))
+		if i < cols-1 {
+			secondaryInfo = append(secondaryInfo, dimSeparator)
+		}
+	}
+	lines = append(lines, deckMutedStyle.Render(strings.Join(secondaryInfo, "")))
+
+	// Cost split visualization (left-aligned, orange bars)
+	inputPercent, outputPercent := splitPercent(m.detail.Summary.InputCost, m.detail.Summary.OutputCost)
+	lines = append(lines, "")
+	lines = append(lines, renderLeftAlignedBar("input", inputPercent, 40))
+	lines = append(lines, renderLeftAlignedBar("output", outputPercent, 40))
+
+	return lines
 }
 
 func (m deckModel) viewFooter() string {
@@ -1416,6 +1577,91 @@ func formatCostIndicator(cost float64, allSessions []deck.SessionSummary) string
 	return style.Render(indicator)
 }
 
+// renderCostWeightedBarbell creates a mini visualization showing token distribution and cost
+// Format: ●──◍ where circle size = tokens, color = cost
+func renderCostWeightedBarbell(inputTokens, outputTokens int64, inputCost, outputCost float64, allSessions []deck.SessionSummary) string {
+	if len(allSessions) == 0 {
+		return "●──●"
+	}
+
+	// Find token ranges across all sessions for scaling
+	var maxInputTokens, maxOutputTokens int64
+	var minCost, maxCost float64 = 999999, 0
+	for _, s := range allSessions {
+		if s.InputTokens > maxInputTokens {
+			maxInputTokens = s.InputTokens
+		}
+		if s.OutputTokens > maxOutputTokens {
+			maxOutputTokens = s.OutputTokens
+		}
+		if s.TotalCost > maxCost {
+			maxCost = s.TotalCost
+		}
+		if s.TotalCost < minCost {
+			minCost = s.TotalCost
+		}
+	}
+
+	// Determine circle sizes based on token count (relative to max)
+	inputSize := getCircleSize(inputTokens, maxInputTokens)
+	outputSize := getCircleSize(outputTokens, maxOutputTokens)
+
+	// Determine colors based on cost (using orange gradient)
+	totalCost := inputCost + outputCost
+	var costRatio float64
+	if maxCost > minCost {
+		costRatio = (totalCost - minCost) / (maxCost - minCost)
+	} else {
+		costRatio = 0.5
+	}
+	colorIndex := int(costRatio * float64(len(costOrangeGradient)-1))
+	if colorIndex >= len(costOrangeGradient) {
+		colorIndex = len(costOrangeGradient) - 1
+	}
+	if colorIndex < 0 {
+		colorIndex = 0
+	}
+
+	orangeStyle := lipgloss.NewStyle().Foreground(lipgloss.Color(costOrangeGradient[colorIndex]))
+
+	// Build the barbell: input circle + connector + output circle
+	connector := getConnector(inputSize, outputSize)
+	barbell := inputSize + connector + outputSize
+
+	return orangeStyle.Render(barbell)
+}
+
+// getCircleSize returns a Unicode circle character based on relative token size
+func getCircleSize(tokens, maxTokens int64) string {
+	if maxTokens == 0 {
+		return "●"
+	}
+
+	ratio := float64(tokens) / float64(maxTokens)
+
+	if ratio < 0.3 {
+		return "·" // Small dot (U+00B7)
+	} else if ratio < 0.6 {
+		return "●" // Medium circle (U+25CF)
+	} else {
+		return "⬤" // Large circle (U+2B24)
+	}
+}
+
+// getConnector returns a connector line based on the size difference
+func getConnector(inputSize, outputSize string) string {
+	// Determine line style based on asymmetry
+	if inputSize == "·" && outputSize == "⬤" {
+		return "──—" // Input small, output large
+	} else if inputSize == "⬤" && outputSize == "·" {
+		return "—──" // Input large, output small
+	} else if inputSize == outputSize {
+		return "──" // Balanced
+	} else {
+		return "─—" // Slight asymmetry
+	}
+}
+
 func colorizeModel(model string) string {
 	modelLower := strings.ToLower(model)
 
@@ -1608,6 +1854,24 @@ func renderSplitBar(label string, percent float64, width int) string {
 	return fmt.Sprintf("%s %s  %2.0f%%", label, bar, percent)
 }
 
+func renderLeftAlignedBar(label string, percent float64, width int) string {
+	if width <= 0 {
+		width = 30
+	}
+	filled := min(max(int((percent/100)*float64(width)), 0), width)
+
+	// Use orange for filled portion
+	orangeStyle := lipgloss.NewStyle().Foreground(colorRed) // colorRed is our vibrant orange
+	emptyStyle := deckDimStyle
+
+	bar := orangeStyle.Render(strings.Repeat("█", filled)) + emptyStyle.Render(strings.Repeat("░", width-filled))
+
+	// Label width fixed at 6 characters for alignment
+	labelPadded := padRight(label, 6)
+
+	return fmt.Sprintf("%s %s  %2.0f%%", labelPadded, bar, percent)
+}
+
 func renderSectionDivider(width int, title string) string {
 	lineWidth := width
 	if lineWidth <= 0 {
@@ -1619,6 +1883,164 @@ func renderSectionDivider(width int, title string) string {
 		return "  " + label
 	}
 	return "  " + label + strings.Repeat("─", remaining)
+}
+
+func (m deckModel) renderConversationTimeline() []string {
+	lines := []string{}
+
+	if m.detail == nil || len(m.detail.Messages) == 0 {
+		lines = append(lines, deckSectionStyle.Render("timeline"))
+		lines = append(lines, deckMutedStyle.Render("no messages"))
+		return lines
+	}
+
+	messages := m.sortedMessages()
+	if len(messages) == 0 {
+		lines = append(lines, deckSectionStyle.Render("timeline"))
+		lines = append(lines, deckMutedStyle.Render("no messages"))
+		return lines
+	}
+
+	// Header with sort info
+	sortLabel := messageSortOrder[m.messageSort%len(messageSortOrder)]
+	header := deckSectionStyle.Render("conversation timeline") + "  " +
+		deckMutedStyle.Render(fmt.Sprintf("(sort: %s, %d messages)", sortLabel, len(messages)))
+	lines = append(lines, header)
+
+	// Build waveform visualization
+	waveformLines := m.buildWaveform(messages)
+	lines = append(lines, waveformLines...)
+
+	return lines
+}
+
+func (m deckModel) buildWaveform(messages []deck.SessionMessage) []string {
+	lines := []string{}
+
+	// Calculate available width for waveform
+	availWidth := m.width
+	if availWidth <= 0 {
+		availWidth = 80
+	}
+
+	// Reserve space for labels and padding
+	labelPrefix := "    "
+
+	// Find max tokens for scaling
+	var maxTokens int64
+	for _, msg := range messages {
+		if msg.TotalTokens > maxTokens {
+			maxTokens = msg.TotalTokens
+		}
+	}
+
+	if maxTokens == 0 {
+		maxTokens = 1
+	}
+
+	// Waveform bars (using block characters)
+	// We'll use vertical bars to represent token volume
+	bars := []string{}
+	toolMarkers := []string{}
+	msgNumbers := []string{}
+
+	for i, msg := range messages {
+		// Calculate bar height (1-8 levels using Unicode block characters)
+		ratio := float64(msg.TotalTokens) / float64(maxTokens)
+		barHeight := int(ratio * 8)
+		if barHeight < 1 {
+			barHeight = 1
+		}
+		if barHeight > 8 {
+			barHeight = 8
+		}
+
+		// Choose bar character based on height and role
+		var barChar string
+		var barStyle lipgloss.Style
+
+		if msg.Role == "user" {
+			barStyle = deckRoleUserStyle // Cyan for user
+		} else {
+			barStyle = deckRoleAsstStyle // Orange for assistant
+		}
+
+		// Unicode block elements for different heights
+		barChar = getBlockChar(barHeight)
+
+		// Highlight current message
+		if i == m.messageCursor {
+			barChar = deckHighlightStyle.Render(barStyle.Bold(true).Render(barChar))
+		} else {
+			barChar = barStyle.Render(barChar)
+		}
+
+		// Pad to segment width
+		for len(bars) < len(messages) {
+			bars = append(bars, "")
+		}
+		bars[i] = barChar
+
+		// Tool marker
+		if len(msg.ToolCalls) > 0 {
+			toolMarkers = append(toolMarkers, lipgloss.NewStyle().Foreground(colorYellow).Render("⚡"))
+		} else {
+			toolMarkers = append(toolMarkers, " ")
+		}
+
+		// Message number (show every 5 or at current position)
+		if i%5 == 0 || i == m.messageCursor {
+			msgNumbers = append(msgNumbers, deckMutedStyle.Render(fmt.Sprintf("%d", i+1)))
+		} else {
+			msgNumbers = append(msgNumbers, " ")
+		}
+	}
+
+	// Build the waveform display
+	waveformLine := labelPrefix + strings.Join(bars, "")
+	toolLine := labelPrefix + strings.Join(toolMarkers, "")
+	numberLine := labelPrefix + strings.Join(msgNumbers, "")
+
+	lines = append(lines, "")
+	lines = append(lines, waveformLine)
+	lines = append(lines, toolLine)
+	lines = append(lines, numberLine)
+
+	// Legend
+	legend := fmt.Sprintf("    %s user  %s assistant  %s tools  %s current",
+		deckRoleUserStyle.Render("▇"),
+		deckRoleAsstStyle.Render("▇"),
+		lipgloss.NewStyle().Foreground(colorYellow).Render("⚡"),
+		deckHighlightStyle.Render("▇"),
+	)
+	lines = append(lines, "")
+	lines = append(lines, deckMutedStyle.Render(legend))
+
+	return lines
+}
+
+// getBlockChar returns a Unicode block character for the given height level (1-8)
+func getBlockChar(height int) string {
+	switch height {
+	case 1:
+		return "▁" // U+2581
+	case 2:
+		return "▂" // U+2582
+	case 3:
+		return "▃" // U+2583
+	case 4:
+		return "▄" // U+2584
+	case 5:
+		return "▅" // U+2585
+	case 6:
+		return "▆" // U+2586
+	case 7:
+		return "▇" // U+2587
+	case 8:
+		return "█" // U+2588
+	default:
+		return "▄"
+	}
 }
 
 func (m deckModel) renderTimelineBlock(width, height int) []string {
@@ -1662,6 +2084,189 @@ func (m deckModel) renderTimelineBlock(width, height int) []string {
 	}
 
 	return padLines(lines, width, height)
+}
+
+func (m deckModel) renderConversationTable(width, height int) []string {
+	lines := []string{}
+
+	header := deckSectionStyle.Render("conversation") + "  " +
+		deckAccentStyle.Render("[s]") + deckMutedStyle.Render(" sort  ") +
+		deckAccentStyle.Render("[↑↓]") + deckMutedStyle.Render(" navigate")
+	lines = append(lines, header)
+
+	if m.detail == nil || len(m.detail.Messages) == 0 {
+		lines = append(lines, deckMutedStyle.Render("no messages"))
+		return padLines(lines, width, height)
+	}
+
+	if height < 3 {
+		height = 3
+	}
+
+	messages := m.sortedMessages()
+	if len(messages) == 0 {
+		lines = append(lines, deckMutedStyle.Render("no messages"))
+		return padLines(lines, width, height)
+	}
+
+	// Table header
+	headerRow := fmt.Sprintf("%-3s %-8s %-9s %9s %8s %8s",
+		"#", "role", "time", "tokens", "cost", "delta")
+	lines = append(lines, deckMutedStyle.Render(headerRow))
+
+	// Calculate visible range (show current message and surrounding context)
+	maxVisible := max(height-2, 5) // Reserve space for header
+	start, end := visibleRange(len(messages), m.messageCursor, maxVisible)
+
+	// Render message rows
+	for i := start; i < end; i++ {
+		msg := messages[i]
+
+		cursor := "   "
+		if i == m.messageCursor {
+			cursor = " > "
+		}
+
+		// Format role
+		roleText := "user"
+		roleStyle := deckRoleUserStyle
+		if msg.Role == "assistant" {
+			roleText = "asst"
+			roleStyle = deckRoleAsstStyle
+		}
+
+		// Tool indicator
+		toolIndicator := ""
+		if len(msg.ToolCalls) > 0 {
+			toolIndicator = " " + lipgloss.NewStyle().Foreground(colorYellow).Render("⚡")
+		}
+
+		// Format row
+		msgNum := fmt.Sprintf("%d", i+1)
+		timeStr := msg.Timestamp.Format("15:04:05")
+		tokensStr := formatTokensCompact(msg.TotalTokens)
+		costStr := formatCost(msg.TotalCost)
+		deltaStr := ""
+		if msg.Delta > 0 {
+			deltaStr = formatDuration(msg.Delta)
+		}
+
+		row := fmt.Sprintf("%s%-3s %-8s %-9s %9s %8s %8s%s",
+			cursor,
+			msgNum,
+			roleStyle.Render(roleText),
+			timeStr,
+			tokensStr,
+			costStr,
+			deltaStr,
+			toolIndicator,
+		)
+
+		if i == m.messageCursor {
+			row = deckHighlightStyle.Render(row)
+		}
+
+		lines = append(lines, row)
+	}
+
+	// Show position indicator if not all messages are visible
+	if len(messages) > maxVisible {
+		position := fmt.Sprintf("showing %d-%d of %d", start+1, end, len(messages))
+		lines = append(lines, "", deckMutedStyle.Render(position))
+	}
+
+	return padLines(lines, width, height)
+}
+
+func (m deckModel) renderMessageDetailPane(width, height int) []string {
+	lines := []string{}
+
+	header := deckSectionStyle.Render("message detail")
+	lines = append(lines, header)
+
+	if m.detail == nil || len(m.detail.Messages) == 0 {
+		lines = append(lines, deckMutedStyle.Render("no message"))
+		return padLines(lines, width, height)
+	}
+
+	if height < 3 {
+		height = 3
+	}
+
+	messages := m.sortedMessages()
+	if len(messages) == 0 {
+		lines = append(lines, deckMutedStyle.Render("no message"))
+		return padLines(lines, width, height)
+	}
+
+	msg := messages[m.messageCursor]
+
+	// Role
+	roleLabel := "User"
+	roleStyle := deckRoleUserStyle
+	if msg.Role == "assistant" {
+		roleLabel = "Assistant"
+		roleStyle = deckRoleAsstStyle
+	}
+	lines = append(lines, deckMutedStyle.Render("Role: ")+roleStyle.Render(roleLabel))
+
+	// Time and delta
+	timeInfo := fmt.Sprintf("Time: %s", msg.Timestamp.Format("15:04:05"))
+	if msg.Delta > 0 {
+		timeInfo += fmt.Sprintf("  (+%s)", formatDuration(msg.Delta))
+	}
+	lines = append(lines, timeInfo)
+	lines = append(lines, "")
+
+	// Token breakdown
+	lines = append(lines, deckMutedStyle.Render("Tokens:"))
+	lines = append(lines, fmt.Sprintf("  Input:  %s", formatTokensDetail(msg.InputTokens)))
+	lines = append(lines, fmt.Sprintf("  Output: %s", formatTokensDetail(msg.OutputTokens)))
+	lines = append(lines, fmt.Sprintf("  Total:  %s", formatTokensDetail(msg.TotalTokens)))
+	lines = append(lines, "")
+
+	// Cost breakdown
+	lines = append(lines, deckMutedStyle.Render("Cost:"))
+	lines = append(lines, fmt.Sprintf("  Input:  %s", formatCost(msg.InputCost)))
+	lines = append(lines, fmt.Sprintf("  Output: %s", formatCost(msg.OutputCost)))
+	lines = append(lines, fmt.Sprintf("  Total:  %s", deckAccentStyle.Render(formatCost(msg.TotalCost))))
+	lines = append(lines, "")
+
+	// Tools
+	if len(msg.ToolCalls) > 0 {
+		lines = append(lines, deckMutedStyle.Render("Tools:"))
+		toolsList := lipgloss.NewStyle().Foreground(colorYellow).Render(strings.Join(msg.ToolCalls, ", "))
+		wrappedTools := wrapText(toolsList, max(20, width-4))
+		for _, line := range wrappedTools {
+			lines = append(lines, "  "+line)
+		}
+		lines = append(lines, "")
+	}
+
+	// Message preview
+	text := strings.TrimSpace(msg.Text)
+	if text != "" {
+		lines = append(lines, deckMutedStyle.Render("Message:"))
+		wrappedText := wrapText(text, max(20, width-2))
+		// Show first few lines of message
+		maxPreview := max(height-len(lines)-2, 3)
+		for i, line := range wrappedText {
+			if i >= maxPreview {
+				lines = append(lines, deckMutedStyle.Render("  ..."))
+				break
+			}
+			lines = append(lines, line)
+		}
+	}
+
+	return padLines(lines, width, height)
+}
+
+func formatTokensCompact(tokens int64) string {
+	if tokens >= 1_000 {
+		return fmt.Sprintf("%.1fK", float64(tokens)/1_000.0)
+	}
+	return strconv.FormatInt(tokens, 10)
 }
 
 func (m deckModel) renderDetailBlock(width, height int) []string {

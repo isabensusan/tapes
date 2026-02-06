@@ -30,13 +30,15 @@ Panel BG:    #212122  ████  Panel background (slightly lighter than main
 ### Primary Colors
 
 ```
-Red:      #D95433  ████  Alert Orange - errors, failures
+Orange:   #FF6B4A  ████  Vibrant Orange - PRIMARY ACCENT, links, assistant role
 Green:    #4DA667  ████  Forest Green - success, completed
-Yellow:   #F2B84B  ████  Caution Gold - warnings, highlights
+Yellow:   #F2B84B  ████  Caution Gold - warnings, highlights, titles
 Blue:     #4EB1E9  ████  Electric Cyan - info, user role
-Magenta:  #B656B1  ████  Royal Purple - accents, assistant role
+Magenta:  #B656B1  ████  Royal Purple - secondary accent
 Cyan:     #4EB1E9  ████  Electric Cyan (same as blue)
 ```
+
+**Note:** Vibrant Orange (#FF6B4A) is the primary accent color throughout the interface, replacing the previous purple accent. It provides excellent contrast against the Obsidian background.
 
 ## UI Element Colors
 
@@ -45,7 +47,7 @@ Cyan:     #4EB1E9  ████  Electric Cyan (same as blue)
 ```
 Title:        #F2B84B  ████  Caution Gold - used for main headings
 Section:      #E6E4D9  ████  BoneParchment - section headers
-Accent:       #B656B1  ████  Royal Purple - highlights and links
+Accent:       #FF6B4A  ████  Vibrant Orange - highlights and links (PRIMARY)
 Muted:        #4A4A4A  ████  Muted Slate - secondary text
 Dimmed:       #2A2A2B  ████  Dimmed Obsidian - dividers
 ```
@@ -62,7 +64,7 @@ Modal Title:  #F2B84B  ████  Caution Gold - modal headings
 
 ```
 Success:      #4DA667  ████  Forest Green - completed status
-Failure:      #D95433  ████  Alert Orange - failed status
+Failure:      #FF6B4A  ████  Vibrant Orange - failed status
 Warning:      #F2B84B  ████  Caution Gold - abandoned/warning status
 ```
 
@@ -70,7 +72,7 @@ Warning:      #F2B84B  ████  Caution Gold - abandoned/warning status
 
 ```
 User:         #4EB1E9  ████  Electric Cyan - user messages
-Assistant:    #B656B1  ████  Royal Purple - assistant messages
+Assistant:    #FF6B4A  ████  Vibrant Orange - assistant messages
 ```
 
 ## Model Provider Colors
@@ -128,11 +130,11 @@ Level 5 ($$$$$): #8A8A8A  ████  Lightest (most expensive)
 ### Chart Colors (in order of usage)
 
 ```
-Primary:     #B656B1  ████  Royal Purple
+Primary:     #FF6B4A  ████  Vibrant Orange
 Secondary:   #4EB1E9  ████  Electric Cyan
 Tertiary:    #4DA667  ████  Forest Green
 Quaternary:  #F2B84B  ████  Caution Gold
-Quinary:     #D95433  ████  Alert Orange
+Quinary:     #B656B1  ████  Royal Purple
 ```
 
 ### Bar Chart Fill
@@ -142,14 +144,50 @@ Filled:      █  Using model-specific color
 Empty:       ░  Using #4A4A4A (Muted Slate)
 ```
 
+### Cost-Weighted Barbell (Table Visualization)
+
+The barbell visualization provides an at-a-glance view of token dynamics and cost:
+
+```
+●──◍     Input small, output medium, low cost
+◍──—⬤    Input medium, output large, high cost
+·──●     Input tiny, output medium, very low cost
+⬤─—●     Input large, output medium, medium cost
+```
+
+**Components:**
+- **Left circle**: Input tokens (size scaled to session's input)
+- **Connector**: Line connecting input to output (style varies with asymmetry)
+- **Right circle**: Output tokens (size scaled to session's output)
+- **Color**: Orange gradient based on total cost
+
+**Circle Sizes:**
+- `·` (U+00B7) - Small (< 30% of max)
+- `●` (U+25CF) - Medium (30-60% of max)
+- `⬤` (U+2B24) - Large (> 60% of max)
+
+**Orange Cost Gradient:**
+```
+#8B4A3A  ████  Very low cost (dim orange)
+#B5593D  ████  Low cost
+#D96840  ████  Medium cost
+#FF6B4A  ████  Base cost (vibrant orange)
+#FF8A6D  ████  High cost (bright orange)
+```
+
+**Reading the Visualization:**
+- Quickly identify token balance (input vs output heavy sessions)
+- Spot expensive sessions at a glance (brighter orange)
+- See token efficiency (small circles with bright color = high cost per token)
+
 ## Color Usage Guide
 
 ### Hierarchy
 
 ```
-1. Title/Primary:   Caution Gold (#F2B84B) - Draws attention
-2. Section/Content: BoneParchment (#E6E4D9) - Main readable content
-3. Accent/Links:    Royal Purple (#B656B1) - Interactive elements
+1. Title/Primary:   Caution Gold (#F2B84B) - Draws attention to headings
+2. Accent/Links:    Vibrant Orange (#FF6B4A) - Interactive elements, primary focus
+3. Section/Content: BoneParchment (#E6E4D9) - Main readable content
 4. Muted/Secondary: Muted Slate (#4A4A4A) - Supporting text
 5. Dimmed/Borders:  Dimmed Obsidian (#2A2A2B) - Subtle structure
 ```
@@ -158,9 +196,10 @@ Empty:       ░  Using #4A4A4A (Muted Slate)
 
 ```
 ✓ Success/Positive:  Forest Green (#4DA667)
-✗ Error/Negative:    Alert Orange (#D95433)
+✗ Error/Negative:    Vibrant Orange (#FF6B4A)
 ⚠ Warning/Caution:   Caution Gold (#F2B84B)
 ℹ Info/Neutral:      Electric Cyan (#4EB1E9)
+🔗 Links/Interactive: Vibrant Orange (#FF6B4A)
 ```
 
 ### Accessibility
@@ -210,7 +249,7 @@ All colors are defined as constants in `tui.go`:
 // Edit these to customize the palette
 colorBackground  = lipgloss.Color("#1A1A1B")
 colorForeground  = lipgloss.Color("#E6E4D9")
-colorRed         = lipgloss.Color("#D95433")
+colorRed         = lipgloss.Color("#FF6B4A") // Vibrant Orange - primary accent
 colorGreen       = lipgloss.Color("#4DA667")
 // ... etc
 ```
@@ -242,6 +281,16 @@ This palette is inspired by:
 
 The result is a professional, modern interface that provides clear information hierarchy and excellent readability.
 
+### Why Vibrant Orange as Primary Accent?
+
+**Vibrant Orange (#FF6B4A)** was chosen as the primary accent color because:
+- **Maximum contrast**: Pops dramatically against the Obsidian (#1A1A1B) background
+- **Energy and attention**: Orange draws the eye naturally without being aggressive
+- **Warmth**: Adds warmth to an otherwise cool palette (blues, cyans, purples)
+- **Modern aesthetic**: Orange is increasingly popular in contemporary UI design
+- **Differentiation**: Stands out from status colors (green/success, gold/warning)
+- **Accessibility**: High luminance contrast ratio ensures readability
+
 ## Visual Examples
 
 ### Before (Warm Earth Theme)
@@ -264,8 +313,10 @@ TOTAL SPEND  [Muted Slate]
 $5.978       [BoneParchment]
 ↑ 13.0%      [Forest Green]
 
-claude-sonnet-4.5  [Royal Purple]
+claude-sonnet-4.5  [Vibrant Orange - primary accent]
 ● completed        [Forest Green]
+
+[s] sort  [f] filter  [Vibrant Orange accent buttons]
 ```
 
-The new theme provides a modern, professional aesthetic with clear visual hierarchy and vibrant accent colors.
+The new theme provides a modern, professional aesthetic with clear visual hierarchy and **Vibrant Orange** as the primary accent color throughout the interface, providing excellent contrast and visual pop against the deep Obsidian background.
